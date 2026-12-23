@@ -1,3 +1,4 @@
+const {requireRole,ownStudent}=require("../middleware/auth");
 const express = require("express");
 const router = express.Router();
 const {
@@ -9,18 +10,18 @@ const {
 } = require("../Controllers/complaintController");
 
 // GET - Student complaints
-router.get("/student/:studentId", getStudentComplaints);
+router.get("/student/:studentId", requireRole("Student"), ownStudent("params","studentId"), getStudentComplaints);
 
 // GET - All complaints (admin)
-router.get("/", getAllComplaints);
+router.get("/", requireRole("Admin"), getAllComplaints);
 
 // POST - Add complaint
-router.post("/", addComplaint);
+router.post("/", requireRole("Student"), ownStudent("body","studentId"), addComplaint);
 
 // PATCH - Update complaint
-router.patch("/:id", updateComplaint);
+router.patch("/:id", requireRole("Admin"), updateComplaint);
 
 // DELETE - complaint
-router.delete("/:id", deleteComplaint);
+router.delete("/:id", requireRole("Admin"), deleteComplaint);
 
 module.exports = router;

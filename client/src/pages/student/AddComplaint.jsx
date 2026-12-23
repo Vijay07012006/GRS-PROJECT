@@ -99,13 +99,13 @@ const AddComplaint = () => {
     try {
       setLoading(true);
 
-      const student = JSON.parse(localStorage.getItem('student')); // ya jahan aap store karte ho
+      const studentId = localStorage.getItem('studentId');
       const token = localStorage.getItem('token');
 
       const payload = {
   complaintText: formData.description,  // ✅ 'description' ko 'complaintText' naam do
   complaintType: formData.complaintType,
-  studentId: student._id,              // ✅ 'student' ko 'studentId' karo
+  studentId,              // ✅ 'student' ko 'studentId' karo
 };
 
       await axios.post(
@@ -118,7 +118,7 @@ const AddComplaint = () => {
       setFormData({ subject: '', complaintType: '', description: '' }); // form reset
 
     } catch (err) {
-      console.error('Submit error:', err);
+
       setMessage({ type: 'error', text: err.response?.data?.message || 'Kuch galat hua, dobara try karo.' });
     } finally {
       setLoading(false);

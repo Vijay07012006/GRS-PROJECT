@@ -1,0 +1,12 @@
+# Security status and operator guidance
+
+This grievance-management project is a learning prototype. It is not certified for real student data. The first remediation removes administrator provisioning and administrator-record listing from public HTTP routes. The administrator password change now requires a verified, signed administrator token and uses the identity in that token. The browser sends its already-issued administrator token.
+
+Before serving any real records:
+- Securely rotate previously provisioned administrator credentials and signing material through the hosting provider and authorized database workflow. Removing literals from the current tree does not invalidate historic copies or existing database accounts. Do not put replacement values in issues, logs, commits or chat.
+- The proposed route policy authenticates student-own operations and checks the signed subject, requires administrator roles for sensitive listings and mutations, and requires authenticated roles for the shared forum. Public catalog metadata stays readable. The arbitrary log-write route is removed. The matching browser calls send the prior role token. Local synthetic tests validate route denials, but production identity/data behavior and full client journeys remain unverified. CORS and client navigation guards alone are not authorization. Restrict deployment access until verified.
+- Review dependency vulnerabilities, storage of browser tokens, rate limiting, logging of personal data, account lifecycle and password reset. Use only fictional data until safeguards have been tested.
+
+Initial administrator provisioning is a separate operator CLI, not a web endpoint. If (and only if) a new isolated database genuinely needs its first administrator, configure the required environment variables shown in `server/.env.example`, use a dedicated high-entropy signing secret, a securely generated password of at least 16 characters and no more than 72 UTF-8 bytes, and run `node seed-admin.js` from the server directory as one trusted operator. The CLI refuses incomplete config or existing admins, and does not print connection strings, email or password. Do not run it concurrently, against an existing production database, or as a reset tool. Remove bootstrap environment values immediately afterward.
+
+For a security concern, contact the repository owner privately. Include affected file/route, expected behavior and a safe synthetic reproduction, never secret values or real student records.

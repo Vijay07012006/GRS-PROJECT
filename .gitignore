@@ -8,3 +8,21 @@ dist/
 client/dist/
 fix_problems.md
 deploy.md
+# Local credentials and key material
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Private local configuration and keys
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx

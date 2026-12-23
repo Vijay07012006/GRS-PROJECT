@@ -7,6 +7,7 @@ const getApiUrl = () => {
   return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
 };
 const API = `${getApiUrl()}/api`;
+const authorizedFetch=(url,options={})=>fetch(url,{...options,headers:{...options.headers,Authorization:"Bearer "+(localStorage.getItem("token")||"")}});
 
 
 const statusColors = {
@@ -96,7 +97,7 @@ const StudentDashboard = () => {
     if (!studentIdToUse) return;
     try {
       setLoading(true);
-     const res = await fetch(
+     const res = await authorizedFetch(
   `${API}/complaint/student/${studentIdToUse}`
 );
       if (!res.ok) throw new Error("Server error");
@@ -114,7 +115,7 @@ const StudentDashboard = () => {
   };
 const fetchComplaintTypes = async () => {
   try {
-    const res = await fetch(`${API}/complaint-type`);
+    const res = await authorizedFetch(`${API}/complaint-type`);
     if (!res.ok) throw new Error();
     const json = await res.json();
     console.log("FULL JSON:", JSON.stringify(json));
@@ -136,7 +137,7 @@ const fetchComplaintTypes = async () => {
     try {
       setForumLoading(true);
       setForumError("");
-      const res = await fetch(`${API}/forum/posts`);
+      const res = await authorizedFetch(`${API}/forum/posts`);
       if (!res.ok) throw new Error();
       const json = await res.json();
       const arr = Array.isArray(json) ? json : (json.data ?? []);
@@ -176,7 +177,7 @@ const fetchComplaintTypes = async () => {
       complaintType: selectedType,  // ✅ Ab ye ObjectId hoga
     };
 
-    const res = await fetch(`${API}/complaint`, {
+    const res = await authorizedFetch(`${API}/complaint`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -202,7 +203,7 @@ const fetchComplaintTypes = async () => {
   const handleUpdateProfile = async () => {
     setProfileMsg("");
     try {
-      const res = await fetch(`${API}/student/update-profile`, {
+      const res = await authorizedFetch(`${API}/student/update-profile`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ studentId, name: profileName }),
@@ -226,7 +227,7 @@ const fetchComplaintTypes = async () => {
       return;
     }
     try {
-      const res = await fetch(`${API}/student/change-password`, {
+      const res = await authorizedFetch(`${API}/student/change-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ studentId, oldPassword, newPassword }),
@@ -251,7 +252,7 @@ const fetchComplaintTypes = async () => {
       return;
     }
     try {
-      const res = await fetch(`${API}/forum/posts`, {
+      const res = await authorizedFetch(`${API}/forum/posts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -297,7 +298,7 @@ const fetchComplaintTypes = async () => {
       isAdmin: false,
     };
     try {
-      const res = await fetch(`${API}/forum/posts/${postId}/reply`, {
+      const res = await authorizedFetch(`${API}/forum/posts/${postId}/reply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...newReply, studentId }),

@@ -50,8 +50,8 @@ const id = json.studentId;
 const name = json.name;
 const token = json.token;
   // Debug ke liye — fix hone ke baad hata sakte ho
-  console.log("Login response:", json);
-  console.log("Saved studentId:", id);
+
+
 
   localStorage.setItem('isLoggedIn', 'true');
   localStorage.setItem('studentName', name);

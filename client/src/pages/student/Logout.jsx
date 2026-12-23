@@ -5,6 +5,7 @@ const getApiUrl = () => {
   return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
 };
 const API = getApiUrl();
+const authorizedFetch=(url,options={})=>fetch(url,{...options,headers:{...options.headers,Authorization:"Bearer "+(localStorage.getItem("token")||"")}});
 
 const Logout = () => {
   const [loading, setLoading] = useState(false);
@@ -16,7 +17,7 @@ const Logout = () => {
       const userName  = localStorage.getItem("studentName");
       const userEmail = ""; // Email not critical for logout logging
 
-      await fetch(`${API}/api/student/logout`, {
+      await authorizedFetch(`${API}/api/student/logout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, userName, userEmail }),

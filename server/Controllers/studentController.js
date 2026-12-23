@@ -17,7 +17,8 @@ const getStudents = async (req, res) => {
 // REGISTER
 const registerStudent = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password } = req.body ?? {};
+        if(typeof email!=="string"||typeof password!=="string"||!email||email.length>254||!password||Buffer.byteLength(password)>72)return res.status(400).json({msg:"Invalid credentials"});
 
         if (!email || !password) {
             return res.status(400).json({ msg: "All fields required" });
@@ -31,7 +32,7 @@ const registerStudent = async (req, res) => {
         const hashedPassword = await bcrypt.hash(password, 10);
 
         const student = new Student({
-            ...req.body,
+            ...Object.fromEntries(["name","fatherName","email","gender","address","mobile","dob","sessionId","pincode","course","collageId","picture"].filter(key=>typeof req.body[key]==="string").map(key=>[key,req.body[key]])),
             password: hashedPassword,
         });
 
@@ -51,7 +52,8 @@ const registerStudent = async (req, res) => {
 // LOGIN
 const loginStudent = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password } = req.body ?? {};
+        if(typeof email!=="string"||typeof password!=="string"||!email||email.length>254||!password||Buffer.byteLength(password)>72)return res.status(400).json({msg:"Invalid credentials"});
 
         const student = await Student.findOne({
             $or: [{ email }, { mobile: email }]
@@ -66,10 +68,11 @@ const loginStudent = async (req, res) => {
             return res.status(400).json({ msg: "Password galat hai" });
         }
 
+        if(typeof process.env.JWT_SECRET!=="string"||process.env.JWT_SECRET.length<32)return res.status(503).json({msg:"Authentication unavailable"});
         const token = jwt.sign(
             { id: student._id, role: "Student" },
             process.env.JWT_SECRET,
-            { expiresIn: "1d" }
+            { expiresIn: "1d", algorithm:"HS256" }
         );
 
         // Log save karo
@@ -137,7 +140,10 @@ const changePassword = async (req, res) => {
 // LOGOUT
 const logoutStudent = async (req, res) => {
     try {
-        const { userId, userName, userEmail } = req.body;
+        const userId=req.auth.id;
+        const student=await Student.findById(userId).select("name email");
+        if(!student)return res.status(404).json({msg:"Student not found"});
+        const userName=student.name,userEmail=student.email;
         if (userId) {
             try {
                 await UserLog.create({
