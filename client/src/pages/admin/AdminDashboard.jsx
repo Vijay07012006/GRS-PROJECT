@@ -162,6 +162,7 @@ const getApiUrl = () => {
   return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
 };
 const API = `${getApiUrl()}/api`;
+const authorizedFetch=(url,options={})=>fetch(url,{...options,headers:{...options.headers,Authorization:"Bearer "+(localStorage.getItem("adminToken")||"")}});
 
 // ─── ChangePassword ──────────────────────────────────────────────────────────
 function ChangePassword() {
@@ -176,15 +177,15 @@ function ChangePassword() {
       setMsg({ type: "error", text: "❗ Dono fields fill karna zaroori hai" });
       return;
     }
-    if (newPassword.length < 6) {
-      setMsg({ type: "error", text: "❗ New password kam se kam 6 characters ka hona chahiye" });
+    if (newPassword.length < 16) {
+      setMsg({ type: "error", text: "❗ New password kam se kam 16 characters ka hona chahiye" });
       return;
     }
     setLoading(true);
     try {
-      const res = await fetch(`${API}/admin/change-password`, {
+      const res = await authorizedFetch(`${API}/admin/change-password`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + (localStorage.getItem("adminToken") || "") },
         body: JSON.stringify({ oldPassword, newPassword }),
       });
       const json = await res.json().catch(() => ({}));
@@ -246,7 +247,7 @@ function ForumAdmin({ posts, fetchData }) {
     const reply = replyText[postId];
     if (!reply?.trim()) return;
     try {
-      const res = await fetch(`${API}/forum/posts/${postId}/admin-reply`, {
+      const res = await authorizedFetch(`${API}/forum/posts/${postId}/admin-reply`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reply }),
       });
@@ -258,7 +259,7 @@ function ForumAdmin({ posts, fetchData }) {
   const handleDelete = async (postId) => {
     if (!window.confirm("Kya aap ye post delete karna chahte hain?")) return;
     try {
-      const res = await fetch(`${API}/forum/posts/${postId}`, { method: "DELETE" });
+      const res = await authorizedFetch(`${API}/forum/posts/${postId}`, { method: "DELETE" });
       if (res.ok) fetchData(); else alert("❌ Post delete nahi ho saki.");
     } catch { alert("❌ Server se connect nahi ho saka."); }
   };
@@ -317,7 +318,7 @@ function SessionManagement({ sessions, fetchData }) {
     if (!form.name.trim()) { setMsg({ type: "error", text: "❗ Session Name required hai" }); return; }
     setAdding(true); setMsg(null);
     try {
-      const res = await fetch(`${API}/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.name.trim(), description: form.description.trim() }) });
+      const res = await authorizedFetch(`${API}/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.name.trim(), description: form.description.trim() }) });
       if (res.ok) { setMsg({ type: "success", text: "✅ Session successfully add ho gaya!" }); setForm({ name: "", description: "" }); fetchData(); }
       else { const err = await res.json().catch(() => ({})); setMsg({ type: "error", text: `❌ ${err.msg || "Session add nahi ho saka"}` }); }
     } catch { setMsg({ type: "error", text: "❌ Server se connect nahi ho saka" }); }
@@ -328,7 +329,7 @@ function SessionManagement({ sessions, fetchData }) {
     if (!window.confirm("Ye session close karna chahte hain?")) return;
     setClosingId(id);
     try {
-      const res = await fetch(`${API}/session/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: false }) });
+      const res = await authorizedFetch(`${API}/session/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: false }) });
       if (res.ok) fetchData(); else alert("❌ Session close nahi ho saka");
     } catch { alert("❌ Server error"); }
     finally { setClosingId(null); }
@@ -376,7 +377,7 @@ function ComplaintManagement({ complaints, fetchData }) {
     const adminResponse = replyText[id]?.trim();
     if (!adminResponse) { setMsg(p => ({ ...p, [id]: "❗ Pehle reply likhein" })); return; }
     try {
-      const res = await fetch(`${API}/complaint/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adminResponse, status }) });
+      const res = await authorizedFetch(`${API}/complaint/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adminResponse, status }) });
       if (res.ok) { setMsg(p => ({ ...p, [id]: `✅ Complaint ${status} kar di gayi!` })); setReplyText(p => ({ ...p, [id]: "" })); fetchData(); }
       else setMsg(p => ({ ...p, [id]: "❌ Action fail ho gaya" }));
     } catch { setMsg(p => ({ ...p, [id]: "❌ Server error" })); }
@@ -446,7 +447,7 @@ function CollegeManagement({ colleges, fetchData }) {
     if (!form.code.trim()) { setMsg({ type: "error", text: "❗ College Code required hai" }); return; }
     setAdding(true); setMsg(null);
     try {
-      const res = await fetch(`${API}/college`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.name.trim(), code: form.code.trim(), location: form.location.trim() }) });
+      const res = await authorizedFetch(`${API}/college`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.name.trim(), code: form.code.trim(), location: form.location.trim() }) });
       if (res.ok) { setMsg({ type: "success", text: "✅ College successfully add ho gaya!" }); setForm({ name: "", code: "", location: "" }); fetchData(); }
       else { const err = await res.json().catch(() => ({})); setMsg({ type: "error", text: `❌ ${err.message || "College add nahi ho saka"}` }); }
     } catch { setMsg({ type: "error", text: "❌ Server se connect nahi ho saka." }); }
@@ -457,7 +458,7 @@ function CollegeManagement({ colleges, fetchData }) {
     if (!window.confirm("Kya aap ye college delete karna chahte hain?")) return;
     setDeletingId(id);
     try {
-      const res = await fetch(`${API}/college/${id}`, { method: "DELETE" });
+      const res = await authorizedFetch(`${API}/college/${id}`, { method: "DELETE" });
       if (res.ok) fetchData(); else alert("❌ College delete nahi ho saka.");
     } catch { alert("❌ Server se connect nahi ho saka."); }
     finally { setDeletingId(null); }
@@ -509,7 +510,7 @@ export default function AdminDashboard() {
     try {
       const endpoints = ['complaint', 'student', 'college', 'session', 'forum/posts', 'user-logs'];
       const results = await Promise.all(
-        endpoints.map(e => fetch(`${API}/${e}`).then(async res => {
+        endpoints.map(e => authorizedFetch(`${API}/${e}`).then(async res => {
           if (!res.ok) return { data: [] };
           const json = await res.json();
           return { data: Array.isArray(json) ? json : (json.data ?? []) };

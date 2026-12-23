@@ -1,3 +1,4 @@
+const {requireRole}=require("../middleware/auth");
 const express = require("express");
 const router = express.Router();
 const { getAllCollages, addCollage, updateCollage, deleteCollage } = require("../Controllers/collageController");
@@ -6,12 +7,12 @@ const { getAllCollages, addCollage, updateCollage, deleteCollage } = require("..
 router.get("/", getAllCollages);
 
 // POST add college
-router.post("/", addCollage);
+router.post("/", requireRole("Admin"), addCollage);
 
 // PUT update college
-router.put("/:id", updateCollage);
+router.put("/:id", requireRole("Admin"), updateCollage);
 
 // DELETE college
-router.delete("/:id", deleteCollage);
+router.delete("/:id", requireRole("Admin"), deleteCollage);
 
 module.exports = router;

@@ -1,3 +1,4 @@
+const {requireRole}=require("../middleware/auth");
 
 const express = require("express");
 const routes = express.Router();
@@ -12,12 +13,12 @@ const {
 routes.get("/", getSessions);
 
 // POST add session
-routes.post("/", createSession);
+routes.post("/", requireRole("Admin"), createSession);
 
 // PATCH update session
-routes.patch("/:id", updateSession);
+routes.patch("/:id", requireRole("Admin"), updateSession);
 
 // DELETE session
-routes.delete("/:id", deleteSession);
+routes.delete("/:id", requireRole("Admin"), deleteSession);
 
 module.exports = routes;

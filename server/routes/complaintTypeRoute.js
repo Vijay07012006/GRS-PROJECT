@@ -1,3 +1,4 @@
+const {requireRole}=require("../middleware/auth");
 
 const express = require('express');
 const routes = express.Router();
@@ -9,15 +10,15 @@ const {
 } = require('../Controllers/complaintTypeController');
 
 // CREATE
-routes.post('/', createComplaintType);
+routes.post('/', requireRole("Admin"), createComplaintType);
 
 // READ
 routes.get('/', getComplaintTypes);
 
 // UPDATE
-routes.put('/:id', updateComplaintType);
+routes.put('/:id', requireRole("Admin"), updateComplaintType);
 
 // DELETE
-routes.delete('/:id', deleteComplaintType);
+routes.delete('/:id', requireRole("Admin"), deleteComplaintType);
 
 module.exports = routes;
