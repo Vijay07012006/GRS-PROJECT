@@ -1,3 +1,4 @@
+const {validObjectId,requirePermission,ownStudent}=require("../middleware/auth");
 const express = require("express");
 const router = express.Router();
 const {
@@ -9,18 +10,18 @@ const {
 } = require("../Controllers/complaintController");
 
 // GET - Student complaints
-router.get("/student/:studentId", getStudentComplaints);
+router.get("/student/:studentId", requirePermission("complaint:read-own"), ownStudent("params","studentId"), getStudentComplaints);
 
 // GET - All complaints (admin)
-router.get("/", getAllComplaints);
+router.get("/", requirePermission("complaint:read-all"), getAllComplaints);
 
 // POST - Add complaint
-router.post("/", addComplaint);
+router.post("/", requirePermission("complaint:create-own"), ownStudent("body","studentId"), addComplaint);
 
 // PATCH - Update complaint
-router.patch("/:id", updateComplaint);
+router.patch("/:id", requirePermission("complaint:update"), validObjectId("id"), updateComplaint);
 
 // DELETE - complaint
-router.delete("/:id", deleteComplaint);
+router.delete("/:id", requirePermission("complaint:delete"), validObjectId("id"), deleteComplaint);
 
 module.exports = router;

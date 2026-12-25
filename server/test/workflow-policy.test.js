@@ -1,0 +1,55 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {caseFilter,canReadCase,planTransition,auditFilter,redactedEvent}=require('../workflow/policy');
+const ids={org:'a'.repeat(24),otherOrg:'b'.repeat(24),student:'c'.repeat(24),otherStudent:'d'.repeat(24),resolver:'e'.repeat(24),otherResolver:'f'.repeat(24),staff:'1'.repeat(24),case:'2'.repeat(24)};
+const actor=(role,id=ids.staff,institutionId=ids.org)=>({role,id,institutionId,verified:true});
+const row=(state='submitted',patch={})=>({_id:ids.case,institutionId:ids.org,studentId:ids.student,assigneeId:null,state,revision:5,...patch});
+test('target scope is derived from verified actor and never the request identity',()=>{
+ const student=actor('Student',ids.student);
+ assert.deepEqual(caseFilter(student,ids.case),{institutionId:ids.org,_id:ids.case,studentId:ids.student});
+ assert(canReadCase(student,row()));
+ assert(!canReadCase(actor('Student',ids.otherStudent),row()));
+ assert(!canReadCase(actor('Supervisor',ids.staff,ids.otherOrg),row()));
+ assert(!canReadCase(actor('Resolver',ids.resolver),row('assigned',{assigneeId:ids.otherResolver})));
+ assert(canReadCase(actor('Resolver',ids.resolver),row('assigned',{assigneeId:ids.resolver})));
+ assert(!canReadCase(actor('Triage'),row('in_progress',{assigneeId:ids.resolver})));
+ assert.throws(()=>caseFilter(actor('InstitutionAdmin')),/FORBIDDEN/);
+ assert.throws(()=>caseFilter(actor('Auditor')),/FORBIDDEN/);
+ assert.throws(()=>caseFilter({...student,verified:false}),/FORBIDDEN/);
+ assert.throws(()=>caseFilter({...student,role:'Admin'}),/FORBIDDEN/);
+ assert.throws(()=>caseFilter(student,{$ne:null}),/INVALID_ID/);
+});
+test('case routing checks verified same-institution resolver and atomic revision',()=>{
+ const triage=actor('Triage'),resolver=actor('Resolver',ids.resolver);
+ const t=planTransition(triage,row(),'triage',{priority:'normal'});
+ assert.deepEqual(t.patch,{state:'triaged',priority:'normal'});
+ assert.equal(t.filter.revision,5);
+ assert.equal(t.filter.state,'submitted');
+ assert.equal(t.filter.institutionId,ids.org);
+ const assigned=planTransition(triage,row('triaged'),'assign',{assigneeId:ids.resolver},resolver);
+ assert.equal(assigned.patch.assigneeId,ids.resolver);
+ assert.throws(()=>planTransition(triage,row('triaged'),'assign',{assigneeId:ids.resolver},actor('Resolver',ids.resolver,ids.otherOrg)),/INVALID_ASSIGNEE/);
+ assert.throws(()=>planTransition(triage,row('triaged'),'assign',{assigneeId:ids.resolver},{...resolver,verified:false}),/INVALID_ASSIGNEE/);
+ assert.throws(()=>planTransition(triage,row(),'triage',{priority:'normal',institutionId:ids.otherOrg}),/INVALID_INPUT/);
+ assert.throws(()=>planTransition(triage,row(),'assign',{assigneeId:ids.resolver},resolver),/INVALID_TRANSITION/);
+});
+test('resolution must be proposed by assigned resolver, approved by supervisor, and may be reopened by owner',()=>{
+ const resolver=actor('Resolver',ids.resolver),supervisor=actor('Supervisor'),student=actor('Student',ids.student);
+ const working=row('in_progress',{assigneeId:ids.resolver});
+ assert.equal(planTransition(resolver,working,'propose_resolution',{note:'Synthetic fix'}).patch.state,'resolution_proposed');
+ assert.throws(()=>planTransition(actor('Resolver',ids.otherResolver),working,'propose_resolution',{note:'wrong'}),/FORBIDDEN/);
+ const proposed=row('resolution_proposed',{assigneeId:ids.resolver,events:[{kind:'propose_resolution',actorId:ids.resolver,to:'resolution_proposed',revision:5}]});
+ assert.throws(()=>planTransition(resolver,proposed,'approve_resolution',{note:'wrong'}),/FORBIDDEN/);
+ assert.equal(planTransition(supervisor,proposed,'approve_resolution',{note:'Reviewed'}).patch.state,'resolved');
+ const reopened=planTransition(student,row('resolved',{assigneeId:ids.resolver}),'reopen',{note:'Still unresolved'});
+ assert.equal(reopened.patch.state,'reopened');assert.equal(reopened.patch.assigneeId,null);assert.equal(reopened.patch.feedback,null);assert.equal(reopened.patch.escalatedAt,null);assert(reopened.patch.dueAt>reopened.patch.slaStartedAt);
+ assert.throws(()=>planTransition(actor('Student',ids.otherStudent),row('resolved'),'reopen',{note:'wrong'}),/FORBIDDEN/);
+ assert.throws(()=>planTransition(student,row('resolved'),'reopen',{note:''}),/INVALID_INPUT/);
+});
+test('auditor sees redacted event evidence, no case content or cross-institution scope',()=>{
+ assert.deepEqual(auditFilter(actor('Auditor'),ids.case),{institutionId:ids.org,_id:ids.case});
+ assert.throws(()=>auditFilter(actor('Student',ids.student)),/FORBIDDEN/);
+ const event=redactedEvent({kind:'reopen',actorRole:'Student',actorId:ids.student,note:'private synthetic narrative',assigneeId:ids.resolver,from:'resolved',to:'reopened',revision:6,at:new Date(0)});
+ assert.equal(event.actorId,undefined);assert.equal(event.note,undefined);assert.equal(event.assigneeId,undefined);
+ assert.equal(event.kind,'reopen');
+});

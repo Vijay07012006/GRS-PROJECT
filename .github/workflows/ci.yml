@@ -1,0 +1,92 @@
+name: GRS engineering checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: grs-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: npm ci --prefix server --no-fund --no-audit
+      - run: npm ci --prefix client --no-fund --no-audit
+      - run: npm test --prefix client
+      - run: npm run lint --prefix client
+      - run: npm run build --prefix client
+      - run: npm test --prefix server
+      - name: Audit production and development dependency trees
+        run: |
+          npm audit --prefix server --audit-level=high
+          npm audit --prefix client --audit-level=high
+  mongo-replica-set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      COMPOSE_PROJECT_NAME: grs-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: npm ci --prefix server --no-fund --no-audit
+      - name: Start isolated replica set
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -f compose.integration.yml config --quiet
+          docker compose -f compose.integration.yml up -d --wait --wait-timeout 100
+          test "$(docker compose -f compose.integration.yml port mongo 27029)" = "127.0.0.1:27029"
+          docker compose -f compose.integration.yml exec -T mongo mongosh --quiet --port 27029 --eval 'const r=rs.initiate({_id:"grsrs",members:[{_id:0,host:"localhost:27029"}]});if(r.ok!==1)quit(1)'
+          for i in {1..40}; do
+            state="$(docker compose -f compose.integration.yml exec -T mongo mongosh --quiet --port 27029 --eval 'print(db.hello().isWritablePrimary===true?"PRIMARY":"WAIT")')"
+            if grep -qx PRIMARY <<<"$state"; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - run: npm run test:integration --prefix server
+      - name: Build and smoke-test release container
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="grs-ci:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container="${COMPOSE_PROJECT_NAME}-app"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker build --tag "$image" .
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          docker run -d --name "$container" --network "${COMPOSE_PROJECT_NAME}_default" \
+            -p 127.0.0.1::5000 -e JWT_SECRET \
+            -e NODE_ENV=production -e FRONTEND_URL=https://grs-ci.example.invalid \
+            -e GRS_WORKFLOW_ENABLED=false -e PUBLIC_REGISTRATION_ENABLED=false \
+            -e MONGO_URI='mongodb://mongo:27029/grs_ci_smoke?replicaSet=grsrs&directConnection=true' "$image"
+          unset JWT_SECRET
+          addr="$(docker port "$container" 5000/tcp)"
+          [[ "$addr" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          for i in {1..40}; do
+            if curl -fsS "http://$addr/health" | grep -q '"status":"ready"'; then break; fi
+            sleep 2
+          done
+          curl -fsS "http://$addr/health" | grep -q '"status":"ready"'
+          curl -fsS "http://$addr/demo" | grep -q '<div id="root"'
+          test "$(docker exec "$container" id -u)" != 0
+          test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/v2/context")" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/auth/session")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://wrong.example.invalid' "http://$addr/api/student/login")" = 403
+      - name: Remove this run's disposable test resources
+        if: always()
+        run: docker compose -f compose.integration.yml down --volumes

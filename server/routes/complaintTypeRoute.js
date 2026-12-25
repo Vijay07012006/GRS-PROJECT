@@ -1,3 +1,5 @@
+const {catalogBody}=require("../middleware/catalogValidation");
+const {validObjectId,requirePermission}=require("../middleware/auth");
 
 const express = require('express');
 const routes = express.Router();
@@ -9,15 +11,15 @@ const {
 } = require('../Controllers/complaintTypeController');
 
 // CREATE
-routes.post('/', createComplaintType);
+routes.post('/', requirePermission("catalog:manage"), catalogBody("complaintType","create"), createComplaintType);
 
 // READ
 routes.get('/', getComplaintTypes);
 
 // UPDATE
-routes.put('/:id', updateComplaintType);
+routes.put('/:id', requirePermission("catalog:manage"), validObjectId("id"), catalogBody("complaintType","update"), updateComplaintType);
 
 // DELETE
-routes.delete('/:id', deleteComplaintType);
+routes.delete('/:id', requirePermission("catalog:manage"), validObjectId("id"), deleteComplaintType);
 
 module.exports = routes;

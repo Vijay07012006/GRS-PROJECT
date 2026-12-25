@@ -1,0 +1,21 @@
+# Verified isolated, disposable synthetic test database. Never used by production.
+# Bind only loopback; volumes belong solely to the unique integration project.
+services:
+  mongo:
+    image: mongo@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    command: ["mongod","--replSet","grsrs","--bind_ip_all","--port","27029","--wiredTigerCacheSizeGB","0.25"]
+    mem_limit: 1g
+    cpus: 1.0
+    ports:
+      - "127.0.0.1:27029:27029"
+    volumes:
+      - scratch-db:/data/db
+      - scratch-config:/data/configdb
+    healthcheck:
+      test: ["CMD","mongosh","--quiet","--port","27029","--eval","db.adminCommand({ping:1}).ok===1?quit(0):quit(1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+volumes:
+  scratch-db:
+  scratch-config:

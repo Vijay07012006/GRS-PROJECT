@@ -1,32 +1,35 @@
 const Forum = require('../model/forumModel');
+const Student=require('../model/student');
 
 // Get all posts
 const getPosts = async (req, res) => {
   try {
     const posts = await Forum.find()
-      .populate('postedBy', 'name email')
+      .populate('postedBy', 'name')
       .sort({ createdAt: -1 });
     res.status(200).json({ success: true, data: posts });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: "Operation failed" });
   }
 };
 
 // Create post (student)
 const createPost = async (req, res) => {
   try {
-    const { title, content, authorName, studentId } = req.body;
-    if (!title) return res.status(400).json({ success: false, message: "Title is required" });
+    const { title, content } = req.body;
+    const student=await Student.findById(req.auth.id).select("name");
+    if(!student)return res.status(404).json({success:false,message:"Student not found"});
+    if (typeof title!=="string"||!title.trim()||title.length>160||typeof content!=="string"||content.length>5000) return res.status(400).json({ success: false, message: "Title is required" });
 
     const newPost = await Forum.create({
       title,
       content: content || "",
-      authorName: authorName || "Student",
-      postedBy: studentId || null,
+      authorName: student.name || "Student",
+      postedBy: req.auth.id,
     });
     res.status(201).json({ success: true, data: newPost });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: "Operation failed" });
   }
 };
 
@@ -34,18 +37,20 @@ const createPost = async (req, res) => {
 const addReply = async (req, res) => {
   try {
     const { id } = req.params;
-    const { authorName, reply } = req.body;
-    if (!reply) return res.status(400).json({ success: false, message: "Reply required" });
+    const { reply } = req.body;
+    const student=await Student.findById(req.auth.id).select("name");
+    if(!student)return res.status(404).json({success:false,message:"Student not found"});
+    if (typeof reply!=="string"||!reply.trim()||reply.length>2000) return res.status(400).json({ success: false, message: "Reply required" });
 
     const post = await Forum.findByIdAndUpdate(
       id,
-      { $push: { replies: { authorName: authorName || "Student", reply, isAdmin: false } } },
-      { new: true }
+      { $push: { replies: { authorName: student.name || "Student", reply, isAdmin: false } } },
+      {returnDocument:"after",runValidators:true}
     );
     if (!post) return res.status(404).json({ success: false, message: "Post not found" });
     res.status(200).json({ success: true, data: post });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: "Operation failed" });
   }
 };
 
@@ -54,7 +59,7 @@ const adminReply = async (req, res) => {
   try {
     const { id } = req.params;
     const { reply } = req.body;
-    if (!reply) return res.status(400).json({ success: false, message: "Reply required" });
+    if (typeof reply!=="string"||!reply.trim()||reply.length>2000) return res.status(400).json({ success: false, message: "Reply required" });
 
     const post = await Forum.findByIdAndUpdate(
       id,
@@ -68,12 +73,12 @@ const adminReply = async (req, res) => {
         },
         status: "resolved"  // ✅ issue clear mark
       },
-      { new: true }
+      {returnDocument:"after",runValidators:true}
     );
     if (!post) return res.status(404).json({ success: false, message: "Post not found" });
     res.status(200).json({ success: true, data: post });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: "Operation failed" });
   }
 };
 
@@ -84,7 +89,7 @@ const deletePost = async (req, res) => {
     if (!post) return res.status(404).json({ success: false, message: "Post not found" });
     res.status(200).json({ success: true, message: "Post deleted" });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: "Operation failed" });
   }
 };
 

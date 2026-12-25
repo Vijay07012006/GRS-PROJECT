@@ -1,0 +1,90 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const mongoose=require('mongoose');
+const Admin=require('../model/Admin');
+const Student=require('../model/student');
+const College=require('../model/collage');
+const Membership=require('../model/WorkflowMembership');
+const Case=require('../model/WorkflowCase');
+const {makeService}=require('../workflow/service');
+const {createRepository}=require('../workflow/repository');
+const id=()=>String(new mongoose.Types.ObjectId());
+const auth=(id,role)=>({id,role,sessionVersion:0});
+// Deliberately fixed loopback host, test-only port, exact replica set and
+// random namespace. Never consumes a project MONGO_URI or production credential.
+const uri='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
+test('isolated real replica-set workflow, scope, revision and revocation',async()=>{
+ const name='grs_test_'+randomBytes(12).toString('hex');
+ const marker=randomBytes(16).toString('hex');
+ let owned=false;
+ try{
+  await mongoose.connect(uri,{dbName:name,serverSelectionTimeoutMS:4000,autoIndex:false,autoCreate:false});
+  const hello=await mongoose.connection.db.admin().command({hello:1});
+  assert.equal(hello.setName,'grsrs');
+  assert.equal(mongoose.connection.name,name);
+  const existing=await mongoose.connection.db.listCollections().toArray();
+  assert.equal(existing.length,0,'Random isolated DB must be empty');
+  await mongoose.connection.db.createCollection('grs_test_owner');
+  await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
+  owned=true;
+  for(const model of [Admin,Student,College,Membership,Case]){await model.createCollection();await model.createIndexes();}
+  const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
+  await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
+  const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
+  await Student.insertMany([student(owner,org),student(otherStudent,otherOrg),student(unverified,org,false)]);
+  const memberships=[[triage,'Triage',org],[resolver,'Resolver',org],[supervisor,'Supervisor',org],[auditor,'Auditor',org],[otherResolver,'Resolver',otherOrg],[institutionAdmin,'InstitutionAdmin',org]];
+  await Admin.insertMany(memberships.map(([id])=>({_id:id,email:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
+  await Membership.insertMany(memberships.map(([adminId,role,institutionId])=>({adminId,role,institutionId,active:true,verifiedAt:new Date()})));
+  const service=makeService(createRepository());
+  const studentAuth=auth(owner,'Student'),triageAuth=auth(triage,'Admin'),resolverAuth=auth(resolver,'Admin'),supervisorAuth=auth(supervisor,'Admin'),auditorAuth=auth(auditor,'Admin');
+  const body={title:'Synthetic issue',description:'Synthetic details',category:'technology'};
+  await assert.rejects(service.create(auth(unverified,'Student'),org,body),/FORBIDDEN/);
+  await assert.rejects(service.create(studentAuth,otherOrg,body),/FORBIDDEN/);
+  const c=await service.create(studentAuth,org,body);
+  assert.equal(c.slaState,'on_track');assert.equal(c.notificationPreview.delivery,'preview_only_not_sent');
+  assert.deepEqual((await service.contexts(studentAuth)).items,[{institutionId:org,name:'Synthetic A',role:'Student'}]);
+  const options=(await service.resolverOptions(triageAuth,org)).items;
+  assert.deepEqual(options.map(x=>x.id),[resolver]);
+  await assert.rejects(service.resolverOptions(studentAuth,org),/FORBIDDEN/);
+  const overdue=await service.create(studentAuth,org,{...body,title:'Synthetic overdue case'});
+  await Case.updateOne({_id:overdue.id,institutionId:org},{$set:{dueAt:new Date(Date.now()-60000)}});
+  const escalated=await service.transition(supervisorAuth,org,overdue.id,{action:'escalate',expectedRevision:0,input:{note:'Synthetic escalation'}});
+  assert.equal(escalated.slaState,'escalated');
+  await assert.rejects(service.transition(supervisorAuth,org,overdue.id,{action:'escalate',expectedRevision:1,input:{note:'Duplicate'}}),/INVALID_TRANSITION/);
+  await assert.rejects(service.read(auth(otherStudent,'Student'),otherOrg,c.id),/NOT_FOUND/);
+  await assert.rejects(service.list(auth(institutionAdmin,'Admin'),org,{}),/FORBIDDEN/);
+  const transition=(a,action,expectedRevision,input)=>service.transition(a,org,c.id,{action,expectedRevision,input});
+  await transition(triageAuth,'triage',0,{priority:'high'});
+  await assert.rejects(transition(triageAuth,'assign',1,{assigneeId:otherResolver}),/INVALID_ASSIGNEE/);
+  await transition(triageAuth,'assign',1,{assigneeId:resolver});
+  // Both callers use revision 2. A transaction retry must re-read the revision.
+  const racing=await Promise.allSettled([transition(resolverAuth,'start',2,{}),transition(resolverAuth,'start',2,{})]);
+  assert.equal(racing.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal((await service.read(resolverAuth,org,c.id)).revision,3);
+  await transition(resolverAuth,'propose_resolution',3,{note:'Synthetic resolution'});
+  // Same actor changes staff role, but may not approve their own proposal.
+  await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{role:'Supervisor'}});
+  await assert.rejects(transition(resolverAuth,'approve_resolution',4,{note:'Self-approval'}),/FORBIDDEN/);
+  await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{role:'Resolver'}});
+  await transition(supervisorAuth,'approve_resolution',4,{note:'Synthetic approval'});
+  const feedback=await transition(studentAuth,'submit_feedback',5,{rating:4,note:'Synthetic feedback'});assert.equal(feedback.feedback.rating,4);
+  assert.equal((await service.read(resolverAuth,org,c.id)).feedback,undefined);
+  const auditList=await service.listAudit(auditorAuth,org,{limit:'10'});assert(auditList.items.some(x=>x.id===c.id));assert(auditList.items.every(x=>x.title===undefined));
+  const audit=await service.audit(auditorAuth,org,c.id);
+  assert.equal(audit.events.length,7);assert(audit.events.every(x=>x.note===undefined&&x.actorId===undefined));
+  await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{active:false}});
+  await assert.rejects(service.read(resolverAuth,org,c.id),/FORBIDDEN/);
+  await transition(studentAuth,'reopen',6,{note:'Synthetic follow-up'});
+  await transition(triageAuth,'triage',7,{priority:'normal'});
+  await assert.rejects(transition(triageAuth,'assign',8,{assigneeId:resolver}),/INVALID_ASSIGNEE/);
+  const row=await Case.findOne({_id:c.id,institutionId:org}).lean();assert.equal(row.revision,8);assert.equal(row.events.length,9);
+ }finally{
+  // Only remove the fresh random DB whose unique ownership marker we created.
+  if(owned&&mongoose.connection.name===name&&/^grs_test_[a-f0-9]{24}$/.test(name)){
+   const row=await mongoose.connection.db.collection('grs_test_owner').findOne({marker});
+   if(row)await mongoose.connection.dropDatabase();
+  }
+  await mongoose.disconnect();
+ }
+});

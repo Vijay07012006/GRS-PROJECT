@@ -1,0 +1,31 @@
+const mongoose=require('mongoose');
+const {roles,states,priorities,MAX_CASE_EVENTS}=require('../workflow/policy');
+const oid=mongoose.Schema.Types.ObjectId;
+const event=new mongoose.Schema({
+ kind:{type:String,required:true,maxlength:40},actorId:{type:oid,required:true},
+ actorRole:{type:String,enum:roles,required:true},from:{type:String,enum:states,default:undefined},
+ to:{type:String,enum:states,required:true},revision:{type:Number,min:0,required:true},
+ at:{type:Date,required:true},note:{type:String,maxlength:2000},assigneeId:{type:oid}
+},{_id:false,strict:'throw'});
+const schema=new mongoose.Schema({
+ institutionId:{type:oid,ref:'Collage',required:true,immutable:true},
+ studentId:{type:oid,ref:'Student',required:true,immutable:true},
+ title:{type:String,required:true,maxlength:160,immutable:true},
+ description:{type:String,required:true,maxlength:5000,immutable:true},
+ category:{type:String,enum:['academic','facilities','administration','technology','other'],required:true,immutable:true},
+ priority:{type:String,enum:priorities,default:'normal'},
+ assigneeId:{type:oid,ref:'Admin',default:null},
+ state:{type:String,enum:states,default:'submitted'},
+ slaStartedAt:{type:Date,required:true},
+ dueAt:{type:Date,required:true},
+ escalatedAt:{type:Date,default:null},
+ feedback:{type:new mongoose.Schema({rating:{type:Number,min:1,max:5,validate:Number.isSafeInteger,required:true},note:{type:String,maxlength:2000,default:''},submittedAt:{type:Date,required:true}},{_id:false,strict:'throw'}),default:null},
+ revision:{type:Number,default:0,min:0,max:MAX_CASE_EVENTS-1,validate:Number.isSafeInteger},
+ events:{type:[event],required:true,validate:x=>Array.isArray(x)&&x.length>=1&&x.length<=MAX_CASE_EVENTS}
+},{timestamps:true,strict:'throw',autoCreate:false,autoIndex:false});
+schema.index({institutionId:1,_id:-1});
+schema.index({institutionId:1,studentId:1,_id:-1});
+schema.index({institutionId:1,assigneeId:1,_id:-1});
+schema.index({institutionId:1,state:1,_id:-1});
+schema.index({institutionId:1,state:1,dueAt:1});
+module.exports=mongoose.model('WorkflowCase',schema);

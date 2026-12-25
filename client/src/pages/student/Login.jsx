@@ -1,3 +1,4 @@
+import {apiFetch} from '../../lib/session';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -27,12 +28,8 @@ const Login = () => {
     setLoading(true);
 
     try {
-      const getApiUrl = () => {
-        const base = import.meta.env.VITE_API_URL || "https://grivance.onrender.com";
-        return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-      };
-      const apiBase = getApiUrl();
-      const res = await fetch(`${apiBase}/api/student/login`, {
+      const apiBase = "";
+      const res = await apiFetch(`${apiBase}/api/student/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -46,18 +43,8 @@ const Login = () => {
     // ✅ Naya — sab possible formats handle karta hai
 if (res.ok) {
 // ✅ BAAD — yeh lagao
-const id = json.studentId;
-const name = json.name;
-const token = json.token;
-  // Debug ke liye — fix hone ke baad hata sakte ho
-  console.log("Login response:", json);
-  console.log("Saved studentId:", id);
-
-  localStorage.setItem('isLoggedIn', 'true');
-  localStorage.setItem('studentName', name);
-  localStorage.setItem('studentId', id);
-  localStorage.setItem('token', token);
-  navigate('/student/dashboard');
+  // Protected route fetches server-verified session identity.
+  navigate(json.workflowEnabled?'/workflow':'/student/dashboard');
 } else {
         setError(json.msg || 'Invalid email ya password.');
         setLoading(false);
@@ -86,7 +73,7 @@ const token = json.token;
 
       <nav style={{ padding: '16px 5%', backgroundColor: colors.white, borderBottom: `1px solid ${colors.borderColor}`, textAlign: 'center' }}>
         <div style={{ fontSize: '20px', fontWeight: '800', color: colors.primary }}>
-          Mohd   Hasan    P  G    College Jaunpur
+          GRS Demo Institution
         </div>
       </nav>
 
@@ -179,7 +166,7 @@ const token = json.token;
       </div>
 
       <footer style={{ textAlign: 'center', padding: '24px', color: '#94a3b8', fontSize: '12px' }}>
-        © 2026 Mohd Hasan P  G College Secure Management System.
+        © 2026 GRS Demo Institution Secure Management System.
       </footer>
     </div>
   );

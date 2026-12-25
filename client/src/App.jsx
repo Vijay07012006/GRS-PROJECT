@@ -6,7 +6,10 @@ import Protected from './Components/Protected';
 import ProtectedAdmin from './Components/ProtectedAdmin';
 
 // GENERAL PAGES
-import Home from './pages/Home';
+import Landing from './workflow/Landing';
+import WorkflowPage from './workflow/WorkflowPage';
+import DemoPage from './workflow/DemoPage';
+import SessionGate from './Components/SessionGate';
 
 // ADMIN PAGES
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -25,7 +28,9 @@ function App() {
       <Routes>
 
         {/* PUBLIC ROUTES */}
-        <Route path='/' element={<Home />} />
+        <Route path='/' element={<Landing />} />
+        <Route path='/demo' element={<DemoPage />} />
+        <Route element={<SessionGate workflow login='/login'/>}><Route path='/workflow' element={<WorkflowPage/>}/></Route>
         <Route path='/login' element={<Login />} />
         <Route path='/register' element={<Register />} />
         <Route path='/admin-login' element={<AdminLogin />} />

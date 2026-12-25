@@ -2,6 +2,10 @@ const mongoose = require("mongoose");
 
 const studentSchema = mongoose.Schema(
   {
+    sessionVersion:{type:Number,default:0,min:0},
+    workflowFence:{type:Number,default:0,min:0},
+    disabled:{type:Boolean,default:false},
+    verifiedEnrollmentAt:{type:Date,default:null},
     name: {
       type: String,
       required: true,
@@ -36,7 +40,7 @@ const studentSchema = mongoose.Schema(
     },
     sessionId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: "Collage",
+      ref: "Session",
     },
     pincode: {
       type: String,

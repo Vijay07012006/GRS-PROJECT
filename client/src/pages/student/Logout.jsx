@@ -1,36 +1,16 @@
 import React, { useState } from 'react';
 
-const getApiUrl = () => {
-  const base = import.meta.env.VITE_API_URL || "https://grivance.onrender.com";
-  return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-};
-const API = getApiUrl();
+import {getIdentity,signOut} from "../../lib/session";
 
 const Logout = () => {
   const [loading, setLoading] = useState(false);
 
   const handleLogout = async () => {
     setLoading(true);
-    try {
-      const userId    = localStorage.getItem("studentId");
-      const userName  = localStorage.getItem("studentName");
-      const userEmail = ""; // Email not critical for logout logging
+    try {await signOut("Student",getIdentity()?.id);window.location.href="/login";}
+    catch {window.alert("Sign-out could not be confirmed. Please retry.");}
+    finally {setLoading(false);}
 
-      await fetch(`${API}/api/student/logout`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, userName, userEmail }),
-      });
-
-    } catch (err) {
-      console.log("Logout error:", err);
-    } finally {
-      localStorage.removeItem("token");
-      localStorage.removeItem("studentId");
-      localStorage.removeItem("studentName");
-      localStorage.removeItem("isLoggedIn");
-      window.location.href = "/login";
-    }
   };
 
   return (
@@ -61,7 +41,7 @@ const Logout = () => {
           Logged in as:
         </p>
         <p style={{ fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '28px' }}>
-          {localStorage.getItem("name") || "Student"}
+          {getIdentity()?.name || "Student"}
         </p>
 
         <button

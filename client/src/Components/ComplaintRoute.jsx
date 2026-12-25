@@ -97,7 +97,7 @@ const ComplaintRoute = () => {
       <header style={styles.header}>
         <h1 style={styles.title}>Grievance Routing Map</h1>
         <p style={{ color: '#64748B', marginTop: '10px' }}>
-          Visualizing the lifecycle of a complaint from submission to resolution.
+          Illustrative routing workflow; processing times are examples, not measured service guarantees.
         </p>
       </header>
 
@@ -129,7 +129,7 @@ const ComplaintRoute = () => {
 
             <div style={styles.timeEstimate}>
               <div style={{ fontWeight: '700', color: '#1E293B', marginBottom: '2px' }}>{step.time}</div>
-              <span>Avg. Processing Time</span>
+              <span>Illustrative time</span>
             </div>
           </div>
         ))}

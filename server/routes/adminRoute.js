@@ -1,30 +1,10 @@
 const express = require("express");
 const router = express.Router();
-const {
-  registerAdmin,
-  loginAdmin,
-  changeAdminPassword,
-  seedAdminTemp
-} = require("../Controllers/adminController");
+const { loginAdmin, changeAdminPassword, logoutAdmin } = require("../Controllers/adminController");
+const requireAdmin = require("../middleware/requireAdmin");
 
-const Admin = require("../model/Admin");
-
-// REGISTER
-router.post("/register", registerAdmin);
-
-// LOGIN
+// Administrator provisioning is deliberately unavailable over HTTP.
 router.post("/login", loginAdmin);
-
-// CHANGE PASSWORD
-router.post("/change-password", changeAdminPassword);
-
-// SEED TEMP ROUTE
-router.get("/seed-temp", seedAdminTemp);
-
-// TEMPORARY ROUTE
-router.get("/all", async (req, res) => {
-  const data = await Admin.find();
-  res.json(data);
-});
-
+router.post("/change-password", requireAdmin, changeAdminPassword);
+router.post("/logout",requireAdmin,logoutAdmin);
 module.exports = router;

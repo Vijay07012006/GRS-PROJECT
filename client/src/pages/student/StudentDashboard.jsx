@@ -1,12 +1,9 @@
 // pages/student/StudentDashboard.jsx
+import {apiFetch as authorizedFetch,getIdentity,setIdentity,clearIdentity,signOut} from "../../lib/session";
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-const getApiUrl = () => {
-  const base = import.meta.env.VITE_API_URL || "https://grivance.onrender.com";
-  return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-};
-const API = `${getApiUrl()}/api`;
+const API="/api";
 
 
 const statusColors = {
@@ -72,9 +69,9 @@ const StudentDashboard = () => {
   const [replyMsg, setReplyMsg] = useState("");
 
   useEffect(() => {
-    const name = localStorage.getItem("studentName");
-    const isLoggedIn = localStorage.getItem("isLoggedIn");
-    const id = localStorage.getItem("studentId");
+    const name = getIdentity()?.name;
+    const isLoggedIn = getIdentity()?.role==="Student";
+    const id = getIdentity()?.id;
 
     if (!name || !isLoggedIn || !id) {
       navigate("/login");
@@ -87,16 +84,16 @@ const StudentDashboard = () => {
     fetchComplaints(id);
     fetchComplaintTypes();
     fetchForumPosts();
-  },[]);
+  },[navigate]);
 
   // ── API Calls ──────────────────────────────────────────────────────────────
 
   const fetchComplaints = async (id) => {
-    const studentIdToUse = id || localStorage.getItem("studentId");
+    const studentIdToUse = id || getIdentity()?.id;
     if (!studentIdToUse) return;
     try {
       setLoading(true);
-     const res = await fetch(
+     const res = await authorizedFetch(
   `${API}/complaint/student/${studentIdToUse}`
 );
       if (!res.ok) throw new Error("Server error");
@@ -114,10 +111,10 @@ const StudentDashboard = () => {
   };
 const fetchComplaintTypes = async () => {
   try {
-    const res = await fetch(`${API}/complaint-type`);
+    const res = await authorizedFetch(`${API}/complaint-type`);
     if (!res.ok) throw new Error();
     const json = await res.json();
-    console.log("FULL JSON:", JSON.stringify(json));
+    // Do not log complaint details.
     const arr = Array.isArray(json) ? json : (json.data ?? []);
     
     // ✅ Sirf real API data use karo, fallback bilkul mat do
@@ -136,7 +133,7 @@ const fetchComplaintTypes = async () => {
     try {
       setForumLoading(true);
       setForumError("");
-      const res = await fetch(`${API}/forum/posts`);
+      const res = await authorizedFetch(`${API}/forum/posts`);
       if (!res.ok) throw new Error();
       const json = await res.json();
       const arr = Array.isArray(json) ? json : (json.data ?? []);
@@ -176,7 +173,7 @@ const fetchComplaintTypes = async () => {
       complaintType: selectedType,  // ✅ Ab ye ObjectId hoga
     };
 
-    const res = await fetch(`${API}/complaint`, {
+    const res = await authorizedFetch(`${API}/complaint`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -186,7 +183,7 @@ const fetchComplaintTypes = async () => {
       setSubmitMsg("✅ Complaint registered successfully!");
       setComplaintText("");
       setSelectedType("");
-      const currentId = studentId || localStorage.getItem("studentId");
+      const currentId = studentId || getIdentity()?.id;
       if (currentId) fetchComplaints(currentId);
     } else {
       const errData = await res.json().catch(() => ({}));
@@ -202,14 +199,14 @@ const fetchComplaintTypes = async () => {
   const handleUpdateProfile = async () => {
     setProfileMsg("");
     try {
-      const res = await fetch(`${API}/student/update-profile`, {
+      const res = await authorizedFetch(`${API}/student/update-profile`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ studentId, name: profileName }),
       });
       if (res.ok) {
         setStudentName(profileName);
-        localStorage.setItem("studentName", profileName);
+        setIdentity({...getIdentity(),name:profileName});
         setProfileMsg("✅ Profile name updated!");
       } else {
         setProfileMsg("❌ Name update failed.");
@@ -221,12 +218,12 @@ const fetchComplaintTypes = async () => {
 
   const handleChangePassword = async () => {
     setProfileMsg("");
-    if (!oldPassword || !newPassword) {
-      setProfileMsg("❗ Fill both password fields.");
+    if (!oldPassword || newPassword.length<12) {
+      setProfileMsg("❗ Enter your current password and at least 12 characters for the new password.");
       return;
     }
     try {
-      const res = await fetch(`${API}/student/change-password`, {
+      const res = await authorizedFetch(`${API}/student/change-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ studentId, oldPassword, newPassword }),
@@ -235,7 +232,8 @@ const fetchComplaintTypes = async () => {
       if (res.ok) {
         setOldPassword("");
         setNewPassword("");
-        setProfileMsg("✅ Password changed successfully!");
+        clearIdentity();
+        navigate("/login",{replace:true});
       } else {
         setProfileMsg(`❌ ${json.msg || "Invalid old password"}`);
       }
@@ -251,7 +249,7 @@ const fetchComplaintTypes = async () => {
       return;
     }
     try {
-      const res = await fetch(`${API}/forum/posts`, {
+      const res = await authorizedFetch(`${API}/forum/posts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -297,7 +295,7 @@ const fetchComplaintTypes = async () => {
       isAdmin: false,
     };
     try {
-      const res = await fetch(`${API}/forum/posts/${postId}/reply`, {
+      const res = await authorizedFetch(`${API}/forum/posts/${postId}/reply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...newReply, studentId }),
@@ -316,9 +314,10 @@ const fetchComplaintTypes = async () => {
     }
   };
 
-  const handleLogout = () => {
-    localStorage.clear();
-    navigate("/login");
+  const handleLogout = async () => {
+    try {await signOut("Student",getIdentity()?.id);navigate("/login",{replace:true});}
+    catch {window.alert("Sign-out could not be confirmed. Please retry.");}
+
   };
 
   // ✅ FIX 4: handleNavClick — mobile pe nav click ke baad sidebar band ho
@@ -337,7 +336,7 @@ const fetchComplaintTypes = async () => {
       label === "My Complaints" ||
       label === "Dashboard"
     ) {
-      const id = studentId || localStorage.getItem("studentId");
+      const id = studentId || getIdentity()?.id;
       if (id) fetchComplaints(id);
     }
   };
