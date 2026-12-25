@@ -13,6 +13,8 @@ const ProvisionEvent=require('../model/IdentityProvisionEvent');
 const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
 const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
+const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
+const {createSlaPolicyService}=require('../institution/sla-policy-service'),{createSlaPolicyRepository}=require('../institution/sla-policy-repository');
 const {createStudentEnrollmentService}=require('../identity/student-enrollment-service'),{createStudentEnrollmentRepository}=require('../identity/student-enrollment-repository');
 const {createHash}=require('node:crypto');
 const {totp,decryptSecret,encodeBase32}=require('../identity/mfa-crypto');
@@ -41,7 +43,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();
@@ -75,6 +77,16 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   assert.deepEqual(options.map(x=>x.id),[resolver]);
   await assert.rejects(service.resolverOptions(studentAuth,org),/FORBIDDEN/);
   const overdue=await service.create(studentAuth,org,{...body,title:'Synthetic overdue case'});
+  assert.equal(c.slaPolicyVersion,0);assert.equal(c.slaTargetHours,72);
+  const slaAdmin=auth(institutionAdmin,'Admin'),slaPolicy=createSlaPolicyService(createSlaPolicyRepository(createRepository()));const custom={low:96,normal:36,high:12,urgent:4};
+  assert.equal((await slaPolicy.current(slaAdmin,org)).version,0);await assert.rejects(slaPolicy.publish(supervisorAuth,org,{expectedVersion:0,hours:custom}),/FORBIDDEN/);await assert.rejects(slaPolicy.publish(slaAdmin,otherOrg,{expectedVersion:0,hours:custom}),/FORBIDDEN/);
+  const filedPolicy=await slaPolicy.publish(slaAdmin,org,{expectedVersion:0,hours:custom});assert.equal(filedPolicy.version,1);assert.equal(filedPolicy.actorId,undefined);
+  const customCase=await service.create(studentAuth,org,{...body,title:'Synthetic custom SLA case'});assert.equal(customCase.slaPolicyVersion,1);assert.equal(customCase.slaTargetHours,36);
+  const concurrent=await Promise.allSettled([slaPolicy.publish(slaAdmin,org,{expectedVersion:1,hours:{...custom,urgent:3}}),slaPolicy.publish(slaAdmin,org,{expectedVersion:1,hours:{...custom,urgent:2}})]);assert.equal(concurrent.filter(x=>x.status==='fulfilled').length,1);assert.equal((await slaPolicy.current(slaAdmin,org)).version,2);
+  assert.equal((await service.read(studentAuth,org,c.id)).slaPolicyVersion,0);assert.equal((await service.read(studentAuth,org,customCase.id)).slaPolicyVersion,1);
+  const urgentCase=await service.transition(triageAuth,org,customCase.id,{action:'triage',expectedRevision:0,input:{priority:'urgent'}});assert.equal(urgentCase.slaTargetHours,4);const customStored=await Case.findById(customCase.id).lean();assert.equal(customStored.dueAt.valueOf()-customStored.slaStartedAt.valueOf(),4*60*60*1000);
+  const hist=await slaPolicy.history(auditorAuth,org,{limit:'1'});assert.equal(hist.items[0].version,2);assert.equal(hist.items[0].actorId,undefined);assert.equal((await slaPolicy.history(auditorAuth,org,{before:hist.nextCursor})).items[0].version,1);
+
   await Case.updateOne({_id:overdue.id,institutionId:org},{$set:{dueAt:new Date(Date.now()-60000)}});
   const escalated=await service.transition(supervisorAuth,org,overdue.id,{action:'escalate',expectedRevision:0,input:{note:'Synthetic escalation'}});
   assert.equal(escalated.slaState,'escalated');
@@ -83,6 +95,8 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await assert.rejects(service.list(auth(institutionAdmin,'Admin'),org,{}),/FORBIDDEN/);
   const transition=(a,action,expectedRevision,input)=>service.transition(a,org,c.id,{action,expectedRevision,input});
   await transition(triageAuth,'triage',0,{priority:'high'});
+  const oldPolicyCase=await Case.findById(c.id).lean();assert.equal(oldPolicyCase.slaPolicyVersion,0);assert.equal(oldPolicyCase.dueAt.valueOf()-oldPolicyCase.slaStartedAt.valueOf(),24*60*60*1000);
+
   await assert.rejects(transition(triageAuth,'assign',1,{assigneeId:otherResolver}),/INVALID_ASSIGNEE/);
   await transition(triageAuth,'assign',1,{assigneeId:resolver});
   assert.equal((await service.list(resolverAuth,org,{department:baseDept,priority:'high'})).items[0].id,c.id);
@@ -143,6 +157,11 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    const listed=await req(org,'/units',institutionAdmin,'Admin');assert.equal(listed.status,200);assert.equal((await listed.json()).items.length,4);
    const redactedAudit=await req(org,'/events',auditor,'Admin');assert.equal(redactedAudit.status,200);assert.equal((await redactedAudit.json()).items.length,5);
    assert.equal((await req(org,'/memberships',auditor,'Admin')).status,403);
+   const slaUrl='http://127.0.0.1:'+httpServer.address().port+'/api/v2/institutions/'+org+'/sla-policy';
+   const currentSla=await fetch(slaUrl+'/current',{headers:{Cookie:cookie(institutionAdmin,'Admin')}});assert.equal(currentSla.status,200);assert.equal((await currentSla.json()).version,2);
+   assert.equal((await fetch(slaUrl+'/current',{headers:{Cookie:cookie(owner,'Student')}})).status,403);
+   const redactedSla=await fetch(slaUrl+'/history',{headers:{Cookie:cookie(auditor,'Admin')}});assert.equal(redactedSla.status,200);assert((await redactedSla.json()).items.every(x=>x.actorId===undefined));
+
    const post=await req(org,'/units',institutionAdmin,'Admin',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({...campusBody,code:'SOUTH'})});assert.equal(post.status,201);
   }finally{if(httpServer)await new Promise(r=>httpServer.close(r));for(const k of Object.keys(process.env))if(!(k in savedEnv))delete process.env[k];Object.assign(process.env,savedEnv);}
 

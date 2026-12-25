@@ -7,6 +7,7 @@ const Student=require('../model/student');
 const {signSession}=require('../middleware/auth');
 const {createWorkflowRouter}=require('../routes/workflowRoute');
 const {makeService}=require('../workflow/service');
+const {hours}=require('../workflow/sla');
 const {PolicyError}=require('../workflow/policy');
 const {workflowEnabled}=require('../workflow/feature');
 const {readRuntime}=require('../config/runtime');
@@ -31,6 +32,7 @@ const repo={
   return {id:auth.id,...actor,verified:true};
  },
  contexts:async(auth)=>actors[auth.id]?[{institutionId:actors[auth.id].institutionId,name:'Synthetic institution',role:actors[auth.id].role}]:[],
+ slaPolicy:async()=>({version:0,hours:{...hours},publishedAt:null}),
  departments:async actor=>[{_id:actor.departmentId||'9'.repeat(24),code:'SYNTH',name:'Synthetic department',active:true}],
  resolverOptions:async org=>Object.entries(actors).filter(([,a])=>a.role==='Resolver'&&a.institutionId===org).map(([id])=>({id,label:'Synthetic officer'})),
  listAudit:async(filter,limit,before)=>stored.filter(r=>match(r,filter)&&(!before||r._id<before)).sort((a,b)=>b._id.localeCompare(a._id)).slice(0,limit).map(r=>({id:r._id,state:r.state,revision:r.revision})),

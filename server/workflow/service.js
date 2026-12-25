@@ -1,5 +1,5 @@
 const {caseFilter,planTransition,auditFilter,redactedEvent,PolicyError}=require('./policy');
-const {deadline,slaState,notificationPreview}=require('./sla');
+const {deadline,slaState,notificationPreview,snapshotHours}=require('./sla');
 const {parseCaseQuery,intersect,normalizeTitle}=require('./query');
 const id=value=>typeof value==='string'&&/^[a-f0-9]{24}$/.test(value);
 const categories=['academic','facilities','administration','technology','other'];
@@ -11,6 +11,7 @@ function validIds(institutionId,caseId){
 }
 function caseDTO(row,role,detail=false){
  const dto={id:row._id,title:row.title,category:row.category,priority:row.priority,state:row.state,revision:row.revision,dueAt:row.dueAt,escalatedAt:row.escalatedAt,slaState:slaState(row),createdAt:row.createdAt,updatedAt:row.updatedAt};
+ dto.slaPolicyVersion=row.slaPolicyVersion??null;dto.slaTargetHours=snapshotHours(row)[row.priority]??null;
  dto.department=row.departmentId?{id:String(row.departmentId),code:row.departmentCode,name:row.departmentName}:null;
  if(role==='Supervisor'||role==='Triage')dto.assigneeId=row.assigneeId;
  if(detail){dto.description=row.description;dto.events=(row.events||[]).map(e=>({...redactedEvent(e),...(typeof e.note==='string'?{note:e.note}:{})}));dto.notificationPreview=notificationPreview(row.events?.at(-1));if(['Student','Supervisor'].includes(role))dto.feedback=row.feedback?{rating:row.feedback.rating,note:row.feedback.note,submittedAt:row.feedback.submittedAt}:null;}
@@ -68,8 +69,8 @@ function makeService(repo){
   const title=bounded(body.title,160),description=bounded(body.description,5000);
   return scoped(auth,institutionId,true,async(actor,s)=>{
    if(actor.role!=='Student'||!id(actor.departmentId)||actor.department?.id!==actor.departmentId||typeof actor.department.code!=='string'||typeof actor.department.name!=='string')fail('FORBIDDEN');
-   const at=new Date();
-   const row=await repo.create({institutionId:actor.institutionId,studentId:actor.id,departmentId:actor.departmentId,departmentCode:actor.department.code,departmentName:actor.department.name,title,titleSearch:normalizeTitle(title),description,category:body.category,state:'submitted',priority:'normal',revision:0,assigneeId:null,slaStartedAt:at,dueAt:deadline(at,'normal'),escalatedAt:null,feedback:null,events:[{kind:'submitted',actorId:actor.id,actorRole:actor.role,to:'submitted',revision:0,at}]},s);
+   const at=new Date(),policy=await repo.slaPolicy(actor.institutionId,s);
+   const row=await repo.create({institutionId:actor.institutionId,studentId:actor.id,departmentId:actor.departmentId,departmentCode:actor.department.code,departmentName:actor.department.name,title,titleSearch:normalizeTitle(title),description,category:body.category,state:'submitted',priority:'normal',revision:0,assigneeId:null,slaPolicyVersion:policy.version,slaHours:policy.hours,slaStartedAt:at,dueAt:deadline(at,'normal',policy.hours),escalatedAt:null,feedback:null,events:[{kind:'submitted',actorId:actor.id,actorRole:actor.role,to:'submitted',revision:0,at}]},s);
    return caseDTO(row,actor.role,true);
   });
  }

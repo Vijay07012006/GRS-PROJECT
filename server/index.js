@@ -73,6 +73,10 @@ if(workflowEnabled()){
   const {createInstitutionService}=require('./institution/service');
   const {createInstitutionRepository}=require('./institution/repository');
   app.use('/api/v2',createInstitutionRouter(createInstitutionService(createInstitutionRepository(repository))));
+  const {createSlaPolicyRouter}=require('./routes/slaPolicyRoute');
+  const {createSlaPolicyService}=require('./institution/sla-policy-service');
+  const {createSlaPolicyRepository}=require('./institution/sla-policy-repository');
+  app.use('/api/v2',createSlaPolicyRouter(createSlaPolicyService(createSlaPolicyRepository(repository))));
   const {createMembershipRouter}=require('./routes/membershipRoute');
   const {createMembershipService}=require('./institution/membership-service');
   const {createMembershipRepository}=require('./institution/membership-repository');

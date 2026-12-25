@@ -7,6 +7,7 @@ const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const {PolicyError,roles}=require('./policy');
 const {managedFilter}=require('../identity/policy');
+const {currentPolicy}=require('../institution/sla-policy-repository');
 const now=()=>new Date();
 const active={disabled:{$ne:true}};
 const sessionMatch=version=>version===0?{$or:[{sessionVersion:0},{sessionVersion:{$exists:false}}]}:{sessionVersion:version};
@@ -87,7 +88,7 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
  }
  async function list(filter,limit,before,session){
   if(before)filter={...filter,_id:{$lt:before}};
-  const rows=await models.Case.find(filter).select('_id institutionId studentId assigneeId title category priority state revision departmentId departmentCode departmentName slaStartedAt dueAt escalatedAt createdAt updatedAt').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
+  const rows=await models.Case.find(filter).select('_id institutionId studentId assigneeId title category priority state revision departmentId departmentCode departmentName slaPolicyVersion slaHours slaStartedAt dueAt escalatedAt createdAt updatedAt').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
   return rows.map(norm);
  }
  async function read(filter,session){
@@ -106,6 +107,6 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   const row=await models.Case.findOne(filter).select('_id revision events.kind events.actorRole events.from events.to events.revision events.at').session(session).lean();
   return row?{id:String(row._id),revision:row.revision,events:row.events}:null;
  }
- return {transaction,checkActor,contexts,departments,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
+ return {transaction,checkActor,contexts,slaPolicy:currentPolicy,departments,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
 }
 module.exports={createRepository};

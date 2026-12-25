@@ -1,9 +1,9 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import Workspace from './Workspace';
-import InstitutionPanel from './InstitutionPanel';
 import {canShowTransitionReceipt} from './presentation';
 import {apiFetch,getIdentity,signOut} from '../lib/session';
+const InstitutionPanel=lazy(()=>import('./InstitutionPanel'));
 
 const errorMessages={FORBIDDEN:'This action is no longer permitted for your verified membership.',NOT_FOUND:'The case is no longer available in your scope.',CONFLICT:'The case changed since you opened it. Refresh and review the latest state.',INVALID_ASSIGNEE:'Choose an active verified officer in this institution.',INVALID_INPUT:'Please review the required fields.',INVALID_TRANSITION:'The case state changed or this action is not available.',WORKFLOW_UNAVAILABLE:'The workflow database is unavailable. No change is confirmed.',WORKFLOW_DISABLED:'The isolated workflow pilot is not enabled.'};
 async function request(path,options){
@@ -56,7 +56,7 @@ export default function WorkflowPage(){
   catch(e){setError(e.message);if(e.status===403||e.status===404||e.status===401)setDetail(null);return false;}
   finally{setBusy(false);}
  };
- return <Workspace key={scope+':'+role} serverFilters={filters} departments={departments} departmentContext={departmentContext} departmentCursor={departmentCursor} onMoreDepartments={async()=>{const c=abort.current;if(!c||c.signal.aborted||!departmentCursor)return;try{const r=await request(base+'/departments?limit=50&before='+encodeURIComponent(departmentCursor),{signal:c.signal});if(!c.signal.aborted){setDepartments(old=>[...old,...r.items.filter(x=>!old.some(y=>y.id===x.id))]);setDepartmentCursor(r.nextCursor||null);}}catch(e){if(!c.signal.aborted)setError(e.message);}}} onApplyFilters={values=>{detailAbort.current?.abort();setDetail(null);setFilters(values);}} adminPanel={role==='InstitutionAdmin'&&!loading&&!error?<InstitutionPanel key={scope} scope={scope}/>:null} identity={identity} contexts={contexts.map(c=>({id:c.institutionId,name:c.name}))} scope={scope} role={role} rows={rows} detail={detail} resolvers={resolvers} error={error} loading={loading} busy={busy} nextCursor={nextCursor}
+ return <Workspace key={scope+':'+role} serverFilters={filters} departments={departments} departmentContext={departmentContext} departmentCursor={departmentCursor} onMoreDepartments={async()=>{const c=abort.current;if(!c||c.signal.aborted||!departmentCursor)return;try{const r=await request(base+'/departments?limit=50&before='+encodeURIComponent(departmentCursor),{signal:c.signal});if(!c.signal.aborted){setDepartments(old=>[...old,...r.items.filter(x=>!old.some(y=>y.id===x.id))]);setDepartmentCursor(r.nextCursor||null);}}catch(e){if(!c.signal.aborted)setError(e.message);}}} onApplyFilters={values=>{detailAbort.current?.abort();setDetail(null);setFilters(values);}} adminPanel={role==='InstitutionAdmin'&&!loading&&!error?<Suspense fallback={<p role="status" className="grs-placeholder">Loading institution administration…</p>}><InstitutionPanel key={scope} scope={scope}/></Suspense>:null} identity={identity} contexts={contexts.map(c=>({id:c.institutionId,name:c.name}))} scope={scope} role={role} rows={rows} detail={detail} resolvers={resolvers} error={error} loading={loading} busy={busy} nextCursor={nextCursor}
   onScope={value=>{clear();setFilters(emptyFilters());setScope(value);setError('');setLoading(true);}} onRefresh={()=>{detailAbort.current?.abort();setDetail(null);if(role)load();else loadContexts();}} onNext={()=>{detailAbort.current?.abort();setDetail(null);load(nextCursor);}} onSelect={select}
   onCreate={body=>mutate(()=>request(base+'/cases',json(body)))} onTransition={(id,expectedRevision,action,input)=>mutate(()=>request(base+'/cases/'+encodeURIComponent(id)+'/transitions',json({action,expectedRevision,input})))}
   onSignOut={async()=>{setBusy(true);try{await signOut(identity?.role,identity?.id);clear();navigate('/',{replace:true});}catch(e){setError(e.message);}finally{setBusy(false);}}}/>;

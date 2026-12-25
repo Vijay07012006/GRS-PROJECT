@@ -1,6 +1,8 @@
 const mongoose=require('mongoose');
 const {roles,states,priorities,MAX_CASE_EVENTS}=require('../workflow/policy');
 const oid=mongoose.Schema.Types.ObjectId;
+const {validHours}=require('../workflow/sla');
+const slaHoursSchema=new mongoose.Schema(Object.fromEntries(['low','normal','high','urgent'].map(k=>[k,{type:Number,required:true,min:1,max:720,validate:Number.isSafeInteger}])),{_id:false,strict:'throw'});
 const event=new mongoose.Schema({
  kind:{type:String,required:true,maxlength:40},actorId:{type:oid,required:true},
  actorRole:{type:String,enum:roles,required:true},from:{type:String,enum:states,default:undefined},
@@ -20,6 +22,8 @@ const schema=new mongoose.Schema({
  priority:{type:String,enum:priorities,default:'normal'},
  assigneeId:{type:oid,ref:'Admin',default:null},
  state:{type:String,enum:states,default:'submitted'},
+ slaPolicyVersion:{type:Number,min:0,validate:Number.isSafeInteger,immutable:true,default:undefined},
+ slaHours:{type:slaHoursSchema,immutable:true,default:undefined,validate:v=>v===undefined||validHours(v.toObject())},
  slaStartedAt:{type:Date,required:true},
  dueAt:{type:Date,required:true},
  escalatedAt:{type:Date,default:null},
