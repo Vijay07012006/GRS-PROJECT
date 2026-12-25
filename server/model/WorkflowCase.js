@@ -10,6 +10,10 @@ const event=new mongoose.Schema({
 const schema=new mongoose.Schema({
  institutionId:{type:oid,ref:'Collage',required:true,immutable:true},
  studentId:{type:oid,ref:'Student',required:true,immutable:true},
+ departmentId:{type:oid,ref:'InstitutionUnit',immutable:true,default:undefined},
+ departmentCode:{type:String,maxlength:32,immutable:true,default:undefined},
+ departmentName:{type:String,maxlength:100,immutable:true,default:undefined},
+ titleSearch:{type:String,maxlength:320,immutable:true,default:undefined},
  title:{type:String,required:true,maxlength:160,immutable:true},
  description:{type:String,required:true,maxlength:5000,immutable:true},
  category:{type:String,enum:['academic','facilities','administration','technology','other'],required:true,immutable:true},
@@ -28,4 +32,7 @@ schema.index({institutionId:1,studentId:1,_id:-1});
 schema.index({institutionId:1,assigneeId:1,_id:-1});
 schema.index({institutionId:1,state:1,_id:-1});
 schema.index({institutionId:1,state:1,dueAt:1});
+schema.index({institutionId:1,departmentId:1,_id:-1});
+schema.index({institutionId:1,priority:1,_id:-1});
+schema.index({institutionId:1,titleSearch:1,_id:-1});
 module.exports=mongoose.model('WorkflowCase',schema);

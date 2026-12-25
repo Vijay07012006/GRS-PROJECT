@@ -23,9 +23,9 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   }finally{await session.endSession();}
  }
  async function activeDepartment(institutionId,departmentId,s){
-  if(!departmentId)return null;const department=await models.Unit.findOne({_id:departmentId,institutionId,kind:'department',active:true}).select('_id parentCampusId').session(s).lean();
+  if(!departmentId)return null;const department=await models.Unit.findOne({_id:departmentId,institutionId,kind:'department',active:true}).select('_id parentCampusId code name').session(s).lean();
   if(!department?.parentCampusId||!await models.Unit.exists({_id:department.parentCampusId,institutionId,kind:'campus',active:true}).session(s))return null;
-  return String(department._id);
+  return {id:String(department._id),code:department.code,name:department.name};
  }
  async function checkActor(auth,institutionId,session,write=false){
   if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
@@ -34,8 +34,8 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   if(auth.role==='Student'){
    const filter={_id:auth.id,collageId:institutionId,...active,...managedFilter,...sessionMatch(auth.sessionVersion),verifiedEnrollmentAt:{$type:'date',$lte:now()}};
    const row=write?await models.Student.findOneAndUpdate(filter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id verifiedEnrollmentAt departmentId'):await models.Student.findOne(filter).select('_id verifiedEnrollmentAt departmentId').session(session).lean();
-   if(!row||!validDate(row.verifiedEnrollmentAt))deny();const departmentId=await activeDepartment(institutionId,row.departmentId,session);if(!departmentId)deny();
-   return {id:auth.id,institutionId,departmentId,role:'Student',verified:true};
+   if(!row||!validDate(row.verifiedEnrollmentAt))deny();const department=await activeDepartment(institutionId,row.departmentId,session);if(!department)deny();
+   return {id:auth.id,institutionId,departmentId:department.id,department,role:'Student',verified:true};
   }
   const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion),...(auth.role==='Admin'?managedFilter:{})};
   const account=write?await models.Admin.findOneAndUpdate(accountFilter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id'):await models.Admin.findOne(accountFilter).select('_id').session(session).lean();
@@ -61,6 +61,11 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   const names=new Map(colleges.map(row=>[String(row._id),row.name]));
   return valid.filter(m=>names.has(String(m.institutionId))).map(m=>({institutionId:String(m.institutionId),name:names.get(String(m.institutionId)),role:m.role}));
  }
+ async function departments(actor,limit,before,session){
+  if(actor.role==='Student')return actor.department&&(!before||actor.department.id<before)?[{_id:actor.department.id,code:actor.department.code,name:actor.department.name,active:true}]:[];
+  const filter={institutionId:actor.institutionId,kind:'department',...(before?{_id:{$lt:before}}:{})};
+  return models.Unit.find(filter).select('_id code name active').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
+ }
  async function resolverOptions(institutionId,session){
   const memberships=await models.Membership.find({institutionId,role:'Resolver',active:true,verifiedAt:{$type:'date',$lte:now()}}).select('adminId verifiedAt').sort({adminId:1}).limit(50).session(session).lean();
   const ids=memberships.filter(m=>validDate(m.verifiedAt)&&m.adminId).map(m=>m.adminId);
@@ -69,7 +74,7 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
  }
  async function listAudit(filter,limit,before,session){
   if(before)filter={...filter,_id:{$lt:before}};
-  const rows=await models.Case.find(filter).select('_id state revision updatedAt').sort({_id:-1}).limit(limit).session(session).lean();
+  const rows=await models.Case.find(filter).select('_id state revision updatedAt').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
   return rows.map(row=>({id:String(row._id),state:row.state,revision:row.revision,updatedAt:row.updatedAt}));
  }
  async function resolver(id,institutionId,session){
@@ -82,7 +87,7 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
  }
  async function list(filter,limit,before,session){
   if(before)filter={...filter,_id:{$lt:before}};
-  const rows=await models.Case.find(filter).select('_id institutionId studentId assigneeId title category priority state revision slaStartedAt dueAt escalatedAt createdAt updatedAt').sort({_id:-1}).limit(limit).session(session).lean();
+  const rows=await models.Case.find(filter).select('_id institutionId studentId assigneeId title category priority state revision departmentId departmentCode departmentName slaStartedAt dueAt escalatedAt createdAt updatedAt').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
   return rows.map(norm);
  }
  async function read(filter,session){
@@ -101,6 +106,6 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   const row=await models.Case.findOne(filter).select('_id revision events.kind events.actorRole events.from events.to events.revision events.at').session(session).lean();
   return row?{id:String(row._id),revision:row.revision,events:row.events}:null;
  }
- return {transaction,checkActor,contexts,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
+ return {transaction,checkActor,contexts,departments,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
 }
 module.exports={createRepository};

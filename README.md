@@ -88,6 +88,7 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 - [Staff password recovery](docs/STAFF_RECOVERY.md)
 - [Staff multifactor authentication](docs/STAFF_MFA.md)
 - [Managed student enrollment](docs/STUDENT_ENROLLMENT.md)
+- [Department-linked case routing and search](docs/CASE_ROUTING_SEARCH.md)
 - [Security and operator guidance](docs/SECURITY.md)
 - [Engineering checks and delivery](docs/DEVOPS.md)
 - [Release checklist](docs/SHOWCASE_READINESS.md)

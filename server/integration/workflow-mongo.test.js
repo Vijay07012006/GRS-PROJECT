@@ -58,6 +58,18 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await assert.rejects(service.create(studentAuth,otherOrg,body),/FORBIDDEN/);
   const c=await service.create(studentAuth,org,body);
   assert.equal(c.slaState,'on_track');assert.equal(c.notificationPreview.delivery,'preview_only_not_sent');
+  assert.equal(c.department.id,baseDept);assert.equal(c.department.code,'CORE');
+  await assert.rejects(service.create(studentAuth,org,{...body,departmentId:otherDept}),/INVALID_INPUT/);
+  assert.deepEqual((await service.departments(studentAuth,org,{})).items,[{id:baseDept,code:'CORE',name:'Synthetic core',active:true}]);
+  await assert.rejects(service.departments(auditorAuth,org,{}),/FORBIDDEN/);
+  const cross=await service.create(auth(otherStudent,'Student'),otherOrg,{...body,title:'Synthetic issue'});assert.equal(cross.department.id,otherDept);
+  const found=await service.list(studentAuth,org,{q:'Synthetic issue',department:baseDept});assert.equal(found.items.length,1);assert.equal(found.items[0].id,c.id);
+  assert.equal((await service.list(studentAuth,org,{q:cross.id})).items.length,0);assert.equal((await service.list(supervisorAuth,org,{department:otherDept})).items.length,0);
+  const now=new Date();const historical=await Case.create({institutionId:org,studentId:owner,title:'Historical fixture',description:'Synthetic unlinked record',category:'other',priority:'normal',state:'submitted',slaStartedAt:now,dueAt:new Date(now.valueOf()+10000),revision:0,events:[{kind:'submitted',actorId:owner,actorRole:'Student',to:'submitted',revision:0,at:now}]});
+  const historicalRows=await service.list(studentAuth,org,{department:'unlinked'});assert.equal(historicalRows.items[0].id,String(historical._id));assert.equal(historicalRows.items[0].department,null);assert.equal((await service.list(studentAuth,org,{q:String(historical._id)})).items.length,1);
+  await assert.rejects(service.listAudit(auditorAuth,org,{q:'Synthetic issue'}),/INVALID_INPUT/);
+  const firstPage=await service.list(studentAuth,org,{limit:'1'});assert(firstPage.nextCursor);const secondPage=await service.list(studentAuth,org,{limit:'1',before:firstPage.nextCursor});assert.notEqual(firstPage.items[0].id,secondPage.items[0].id);
+
   assert.deepEqual((await service.contexts(studentAuth)).items,[{institutionId:org,name:'Synthetic A',role:'Student'}]);
   const options=(await service.resolverOptions(triageAuth,org)).items;
   assert.deepEqual(options.map(x=>x.id),[resolver]);
@@ -73,6 +85,8 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await transition(triageAuth,'triage',0,{priority:'high'});
   await assert.rejects(transition(triageAuth,'assign',1,{assigneeId:otherResolver}),/INVALID_ASSIGNEE/);
   await transition(triageAuth,'assign',1,{assigneeId:resolver});
+  assert.equal((await service.list(resolverAuth,org,{department:baseDept,priority:'high'})).items[0].id,c.id);
+
   // Both callers use revision 2. A transaction retry must re-read the revision.
   const racing=await Promise.allSettled([transition(resolverAuth,'start',2,{}),transition(resolverAuth,'start',2,{})]);
   assert.equal(racing.filter(x=>x.status==='fulfilled').length,1);
@@ -83,6 +97,8 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await assert.rejects(transition(resolverAuth,'approve_resolution',4,{note:'Self-approval'}),/FORBIDDEN/);
   await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{role:'Resolver'}});
   await transition(supervisorAuth,'approve_resolution',4,{note:'Synthetic approval'});
+  assert.equal((await service.list(triageAuth,org,{state:'resolved'})).items.length,0);assert.equal((await service.list(supervisorAuth,org,{state:'resolved',department:baseDept})).items[0].id,c.id);
+
   const feedback=await transition(studentAuth,'submit_feedback',5,{rating:4,note:'Synthetic feedback'});assert.equal(feedback.feedback.rating,4);
   assert.equal((await service.read(resolverAuth,org,c.id)).feedback,undefined);
   const auditList=await service.listAudit(auditorAuth,org,{limit:'10'});assert(auditList.items.some(x=>x.id===c.id));assert(auditList.items.every(x=>x.title===undefined));

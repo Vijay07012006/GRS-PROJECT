@@ -16,6 +16,7 @@ function createWorkflowRouter(service){
  router.get('/context',handle(r=>service.contexts(r.auth)));
  const root='/institutions/:institutionId';
  router.get(root+'/context',handle(r=>service.context(r.auth,r.params.institutionId)));
+ router.get(root+'/departments',handle(r=>service.departments(r.auth,r.params.institutionId,r.query)));
  router.get(root+'/resolvers',handle(r=>service.resolverOptions(r.auth,r.params.institutionId)));
  router.get(root+'/audit',handle(r=>service.listAudit(r.auth,r.params.institutionId,r.query)));
  router.get(root+'/cases',handle(r=>service.list(r.auth,r.params.institutionId,r.query)));
