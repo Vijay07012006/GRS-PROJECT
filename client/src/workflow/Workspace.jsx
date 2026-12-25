@@ -48,7 +48,7 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
     </select></label>
    <div className="grs-nav-active"><span className="grs-nav-icon">▦</span>{audit?'Audit review':role==='InstitutionAdmin'?'Institution settings':'Case overview'}</div>
    <div className="grs-side-info"><span className="grs-side-dot"/><div><strong>{demo?'Fictional sandbox':'Authenticated pilot'}</strong><p>{demo?'No server or live records':'Membership checked by server'}</p></div></div>
-   <div className="grs-side-bottom"><Link to={demo?'/workflow':'/demo'}>{demo?'Open protected pilot ↗':'Explore public demo ↗'}</Link>{demo?<button onClick={onDemoReset}>Reset fictional data</button>:<button onClick={onSignOut}>Sign out</button>}</div>
+   <div className="grs-side-bottom"><Link to={demo?'/workflow':'/demo'}>{demo?'Open protected pilot ↗':'Explore public demo ↗'}</Link>{!demo&&identity?.role==='Admin'&&<Link to="/accept-invitation">Accept invitation ↗</Link>}{demo?<button onClick={onDemoReset}>Reset fictional data</button>:<button onClick={onSignOut}>Sign out</button>}</div>
   </aside>
   <section className="grs-main">
    <header className="grs-top"><div><p className="grs-eyebrow">{demo?'INTERACTIVE PORTFOLIO DEMO':'INSTITUTION OPERATIONS'}</p><h1>{audit?'Audit & accountability':role==='InstitutionAdmin'?'Institution settings':'Grievance operations'}</h1><p>{legalRole?roleLabels[role]:'No verified role'}{legalRole?' · '+roleDescriptions[role]:''}</p></div><span className="grs-top-badge">{demo?'SYNTHETIC DATA':'PRIVATE PILOT'}</span></header>

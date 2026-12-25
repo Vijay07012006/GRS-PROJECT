@@ -8,6 +8,8 @@ const College=require('../model/collage');
 const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
+const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
+const {createMembershipService}=require('../institution/membership-service'),{createMembershipRepository}=require('../institution/membership-repository');
 const {createInstitutionService}=require('../institution/service'),{createInstitutionRepository}=require('../institution/repository');
 const {makeService}=require('../workflow/service');
 const {createRepository}=require('../workflow/repository');
@@ -30,7 +32,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
@@ -117,6 +119,54 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    const post=await req(org,'/units',institutionAdmin,'Admin',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({...campusBody,code:'SOUTH'})});assert.equal(post.status,201);
   }finally{if(httpServer)await new Promise(r=>httpServer.close(r));for(const k of Object.keys(process.env))if(!(k in savedEnv))delete process.env[k];Object.assign(process.env,savedEnv);}
 
+  // Governance requires both a verified InstitutionAdmin membership and the
+  // separately bootstrapped owner grant. Only pre-provisioned test identities are used.
+  const staffA=id(),staffB=id(),ordinaryAdmin=id();
+  await Admin.insertMany([staffA,staffB,ordinaryAdmin].map(id=>({_id:id,email:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
+  await Membership.create({institutionId:org,adminId:ordinaryAdmin,role:'InstitutionAdmin',active:true,verifiedAt:new Date()});
+  await Owner.create({institutionId:org,adminId:institutionAdmin,active:true,verifiedAt:new Date()});
+  const governance=createMembershipService(createMembershipRepository());
+  const inviteBody={targetAccountId:staffA,role:'Resolver'};
+  await assert.rejects(governance.issue(auth(ordinaryAdmin,'Admin'),org,inviteBody),/FORBIDDEN/);
+  await assert.rejects(governance.issue(ownerAuth,otherOrg,inviteBody),/FORBIDDEN/);
+  await assert.rejects(governance.issue(ownerAuth,org,{...inviteBody,role:'InstitutionAdmin'}),/INVALID_INPUT/);
+  let invited;
+  const envBefore={...process.env};let govHttp;
+  try{
+   Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});
+   delete require.cache[require.resolve('../index')];
+   const {signSession}=require('../middleware/auth');govHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>govHttp.once('listening',r));
+   const base='http://127.0.0.1:'+govHttp.address().port+'/api/v2',gov=base+'/institutions/'+org+'/governance';
+   const headers=(aid,role='Admin',origin=process.env.FRONTEND_URL)=>({'Content-Type':'application/json',Origin:origin,Cookie:'grs_dev_session='+signSession({_id:aid,sessionVersion:0},role)});
+   assert.equal((await fetch(gov+'/capability')).status,401);
+   assert.equal((await fetch(gov+'/capability',{headers:headers(ordinaryAdmin)})).status,403);
+   assert.equal((await fetch(gov+'/capability',{headers:headers(institutionAdmin)})).status,200);
+   assert.equal((await fetch(gov+'/invitations',{method:'POST',headers:headers(institutionAdmin,'Admin','https://hostile.example.invalid'),body:JSON.stringify(inviteBody)})).status,403);
+   const issued=await fetch(gov+'/invitations',{method:'POST',headers:headers(institutionAdmin),body:JSON.stringify(inviteBody)});assert.equal(issued.status,201);assert.equal(issued.headers.get('cache-control'),'no-store');invited=await issued.json();
+   assert.equal((await fetch(base+'/invitations/accept',{method:'POST',headers:headers(staffB),body:JSON.stringify({token:invited.token})})).status,409);
+   const listed=await fetch(gov+'/invitations',{headers:headers(institutionAdmin)});assert.equal(listed.status,200);assert((await listed.json()).items.every(x=>x.token===undefined&&x.tokenHash===undefined));
+  }finally{if(govHttp)await new Promise(r=>govHttp.close(r));for(const k of Object.keys(process.env))if(!(k in envBefore))delete process.env[k];Object.assign(process.env,envBefore);}
+  assert.match(invited.token,/^[A-Za-z0-9_-]{43}$/);
+  const rowInvite=await Invite.findById(invited.id).select('+tokenHash').lean();assert.notEqual(rowInvite.tokenHash,invited.token);assert.match(rowInvite.tokenHash,/^[a-f0-9]{64}$/);assert.equal(rowInvite.token,undefined);
+  await assert.rejects(governance.issue(ownerAuth,org,inviteBody),/INVITE_UNAVAILABLE/);
+  await assert.rejects(governance.accept(auth(staffB,'Admin'),{token:invited.token}),/INVITE_UNAVAILABLE/);
+  const acceptRace=await Promise.allSettled([governance.accept(auth(staffA,'Admin'),{token:invited.token}),governance.accept(auth(staffA,'Admin'),{token:invited.token})]);
+  assert.equal(acceptRace.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(await Membership.countDocuments({institutionId:org,adminId:staffA}),1);
+  const member=await Membership.findOne({institutionId:org,adminId:staffA}).lean();assert.equal(member.role,'Resolver');
+  assert.equal((await service.contexts(auth(staffA,'Admin'))).items[0].role,'Resolver');
+  await assert.rejects(governance.accept(auth(staffA,'Admin'),{token:invited.token}),/INVITE_UNAVAILABLE/);
+  const ownerMembership=await Membership.findOne({institutionId:org,adminId:institutionAdmin}).lean();await assert.rejects(governance.revokeMembership(ownerAuth,org,String(ownerMembership._id)),/NOT_FOUND/);
+  await governance.revokeMembership(ownerAuth,org,String(member._id));assert.deepEqual((await service.contexts(auth(staffA,'Admin'))).items,[]);
+  await assert.rejects(governance.issue(ownerAuth,org,inviteBody),/INVITE_UNAVAILABLE/);
+  const expired=await governance.issue(ownerAuth,org,{targetAccountId:staffB,role:'Auditor'});
+  // Direct fixture-only expiry simulation, not an application route.
+  await Invite.collection.updateOne({_id:new mongoose.Types.ObjectId(expired.id)},{$set:{expiresAt:new Date(0)}});
+  await assert.rejects(governance.accept(auth(staffB,'Admin'),{token:expired.token}),/INVITE_UNAVAILABLE/);
+  const replacement=await governance.issue(ownerAuth,org,{targetAccountId:staffB,role:'Auditor'});await governance.revokeInvite(ownerAuth,org,replacement.id);await assert.rejects(governance.accept(auth(staffB,'Admin'),{token:replacement.token}),/INVITE_UNAVAILABLE/);
+  const ownerRevoked=await governance.issue(ownerAuth,org,{targetAccountId:staffB,role:'Auditor'});
+  await Owner.updateOne({institutionId:org},{$set:{active:false}});await assert.rejects(governance.accept(auth(staffB,'Admin'),{token:ownerRevoked.token}),/INVITE_UNAVAILABLE/);
+  const governanceAudit=await governance.events(auditorAuth,org,{});assert(governanceAudit.items.every(x=>x.actorId===undefined&&x.targetAdminId===undefined&&x.tokenHash===undefined));assert(governanceAudit.items.some(x=>x.kind==='membership_revoked'));
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 

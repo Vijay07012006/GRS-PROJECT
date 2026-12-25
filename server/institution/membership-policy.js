@@ -1,0 +1,12 @@
+const {createHash,randomBytes}=require('node:crypto');
+const {PolicyError}=require('../workflow/policy');
+const staffRoles=Object.freeze(['Triage','Resolver','Supervisor','Auditor']);
+const id=v=>typeof v==='string'&&/^[a-f0-9]{24}$/.test(v);
+const exact=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
+const fail=code=>{throw new PolicyError(code);};
+const validToken=token=>typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token);
+const hash=token=>createHash('sha256').update(token,'utf8').digest('hex');
+const issueToken=()=>randomBytes(32).toString('base64url');
+const inviteDTO=(row,now)=>({id:String(row._id),targetAccountId:String(row.targetAdminId),role:row.role,state:row.state==='pending'&&row.expiresAt<=now?'expired':row.state,expiresAt:row.expiresAt,createdAt:row.createdAt});
+const journalDTO=row=>({id:String(row._id),subjectId:String(row.subjectId),kind:row.kind,role:row.role,at:row.at});
+module.exports={staffRoles,id,exact,fail,validToken,hash,issueToken,inviteDTO,journalDTO};

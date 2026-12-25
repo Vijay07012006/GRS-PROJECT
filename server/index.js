@@ -36,7 +36,7 @@ app.use(express.json({limit:'64kb'}));
 app.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 if(process.env.TRUST_PROXY==='1')app.set('trust proxy',1);
 const authLimit=rateLimit({windowMs:15*60*1000,limit:8,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}});
-for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password'])app.use(path,authLimit);
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept'])app.use(path,authLimit);
 app.use('/api',rateLimit({windowMs:60*1000,limit:180,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}}));
 
 
@@ -73,6 +73,10 @@ if(workflowEnabled()){
   const {createInstitutionService}=require('./institution/service');
   const {createInstitutionRepository}=require('./institution/repository');
   app.use('/api/v2',createInstitutionRouter(createInstitutionService(createInstitutionRepository(repository))));
+  const {createMembershipRouter}=require('./routes/membershipRoute');
+  const {createMembershipService}=require('./institution/membership-service');
+  const {createMembershipRepository}=require('./institution/membership-repository');
+  app.use('/api/v2',createMembershipRouter(createMembershipService(createMembershipRepository(repository))));
   app.use('/api/v2',createWorkflowRouter(makeService(repository)));
   // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
   app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
@@ -101,7 +105,7 @@ if(fs.existsSync(path.join(dist,'index.html'))){
   app.use(express.static(dist,{index:false,fallthrough:true,dotfiles:'ignore',redirect:false,setHeaders:(res,file)=>{
     if(file.includes(path.sep+'assets'+path.sep))res.set('Cache-Control','public, max-age=31536000, immutable');
   }}));
-  app.get(['/', '/login','/register','/admin-login','/admin-dashboard','/admin-logout','/student','/student/dashboard','/student/logout','/workflow','/demo'],(_req,res)=>res.sendFile(path.join(dist,'index.html')));
+  app.get(['/', '/login','/register','/admin-login','/admin-dashboard','/admin-logout','/student','/student/dashboard','/student/logout','/workflow','/demo','/accept-invitation'],(_req,res)=>res.sendFile(path.join(dist,'index.html')));
 }
 app.use((req, res) => {
   res.status(404).json({ success: false, message: "Route not found" });

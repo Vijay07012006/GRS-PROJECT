@@ -1,6 +1,6 @@
 # Institution administration
 
-The isolated workflow pilot includes a tenant control plane. A verified InstitutionAdmin can create a campus and its departments, rename units, archive units and read membership metadata. Auditors can read redacted structure-change events without access to grievance contents or account email/password. No role self-grant, institution creation over HTTP, hard deletion, enrollment verification, invitation issuance or real email is exposed by this increment.
+The isolated workflow pilot includes a tenant control plane. A verified InstitutionAdmin can create a campus and its departments, rename units, archive units and read membership metadata. Auditors can read redacted structure-change events without access to grievance contents or account email/password. No role self-grant, institution creation over HTTP, hard deletion, enrollment verification or real email is exposed. A separately verified owner can govern operational staff invitations through the separate [membership governance workflow](MEMBERSHIP_GOVERNANCE.md).
 
 ## Security model
 
@@ -22,10 +22,10 @@ All under `/api/v2/institutions/:institutionId/administration` and only enabled 
 | GET | `/memberships` | InstitutionAdmin |
 | GET | `/events` | InstitutionAdmin, Auditor |
 
-Collection lists support `limit` (1–50) and an opaque `before` object-ID cursor. Create accepts exactly `kind`, `code`, `name`, `parentCampusId` (null for campus). Changes accept `action`, `expectedRevision`, and `name` for rename only. Archived units cannot be renamed/reused. Members are read-only at this stage.
+Collection lists support `limit` (1–50) and an opaque `before` object-ID cursor. Create accepts exactly `kind`, `code`, `name`, `parentCampusId` (null for campus). Changes accept `action`, `expectedRevision`, and `name` for rename only. Archived units cannot be renamed/reused. This directory remains read-only; membership changes are governed by dedicated endpoints and a distinct owner grant.
 
 ## Local setup and verification
 
 The disposable integration and UI fixture create the new collections and indexes explicitly. An eventual release requires controlled migration to create collections and unique indexes before enabling the gated routes. Administration requests fail closed if required non-partial unique indexes are absent. No production environment variable or secret needs to be changed for this increment. The isolated test suite exercises tenant isolation, permission denial, concurrent revision, parent checks, unique code, redacted DTOs and browser cookie/origin requirements against the synthetic replica-set database.
 
-Further work: invite-only onboarding and verification, revocation governance and last-owner recovery, MFA and password reset, then a separately validated migration and deployment. Never enable the isolated pilot on the current production service.
+Further work: verified account provisioning and last-owner recovery, MFA and password reset, then a separately validated migration and deployment. Never enable the isolated pilot on the current production service.
