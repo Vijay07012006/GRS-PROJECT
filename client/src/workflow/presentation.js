@@ -28,3 +28,18 @@ export const slaLabels={on_track:'On track',overdue:'Overdue',escalated:'Escalat
 
 // A mutation receipt is not permission to keep displaying a case after scope changes.
 export function canShowTransitionReceipt(role,receipt){return typeof receipt?.title==='string'&&(role!=='Triage'||['submitted','triaged','reopened'].includes(receipt.state));}
+
+// UI summaries only describe the currently loaded authorized response page.
+// Auditors never receive SLA, priority, assignee or narrative-derived metrics.
+export const queueTitles={Student:'My grievances',Triage:'Intake queue',Resolver:'Assigned cases',Supervisor:'Resolution oversight',Auditor:'Redacted audit register'};
+export function pageMetrics(role,items){
+ const loaded=items.length,count=states=>items.filter(x=>states.includes(x.state)).length;
+ const metric=(label,value,hint)=>({label,value,hint});
+ const total=metric('Loaded records',loaded,'Current result page only');
+ if(role==='Auditor')return [total,metric('Active records',count(['submitted','triaged','assigned','in_progress','awaiting_student','resolution_proposed','reopened']),'Redacted states only'),metric('Resolved',count(['resolved']),'Current result page'),metric('Rejected',count(['rejected']),'Current result page')];
+ if(role==='Student')return [total,metric('Your response needed',count(['awaiting_student']),'Waiting for your information'),metric('Open cases',count(['submitted','triaged','assigned','in_progress','awaiting_student','resolution_proposed','reopened']),'Current result page'),metric('Resolved',count(['resolved']),'Current result page')];
+ if(role==='Triage')return [total,metric('New / reopened',count(['submitted','reopened']),'Awaiting triage'),metric('Ready to assign',count(['triaged']),'Prioritized intake'),metric('Overdue / escalated',items.filter(x=>['overdue','escalated'].includes(x.slaState)).length,'SLA risk on this page')];
+ if(role==='Resolver')return [total,metric('Awaiting investigation',count(['assigned']),'Assigned to you'),metric('In progress',count(['in_progress','awaiting_student']),'Investigation or waiting'),metric('Pending review',count(['resolution_proposed']),'Awaiting supervisor')];
+ if(role==='Supervisor')return [total,metric('Awaiting approval',count(['resolution_proposed']),'Independent review'),metric('Overdue / escalated',items.filter(x=>['overdue','escalated'].includes(x.slaState)).length,'SLA risk on this page'),metric('Resolved',count(['resolved']),'Current result page')];
+ return [];
+}
