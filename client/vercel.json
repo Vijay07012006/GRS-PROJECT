@@ -1,0 +1,57 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/login",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/register",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin-login",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin-dashboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin-logout",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/student",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/student/dashboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/student/logout",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/workflow",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/demo",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/accept-invitation",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/recover-staff",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/recover-student",
+      "destination": "/index.html"
+    }
+  ]
+}
