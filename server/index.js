@@ -45,7 +45,8 @@ const sharedLimit=workflowEnabled()&&process.env.GRS_DISTRIBUTED_RATE_LIMIT==='t
 const rateOptions=(scope,windowMs,limit)=>({windowMs,limit,standardHeaders:true,legacyHeaders:false,passOnStoreError:false,message:{msg:'Too many requests; try again later'},...(sharedLimit?{store:new MongoRateLimitStore({scope,secret:process.env.JWT_SECRET})}:{})});
 const authLimit=rateLimit(rateOptions('auth',15*60*1000,hostedStaging?24:8));
 const stagingGlobalAuth=hostedStaging?rateLimit({...rateOptions('staging-auth',15*60*1000,60),keyGenerator:()=> 'staging-global-auth'}):null;
-for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm']){if(stagingGlobalAuth)app.use(path,stagingGlobalAuth);app.use(path,authLimit);}
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm','/api/v2/account/password']){if(stagingGlobalAuth)app.use(path,stagingGlobalAuth);app.use(path,authLimit);}
+if(stagingGlobalAuth)for(const path of ['/api/v2/account/passkeys/register/options','/api/v2/account/passkeys/register/verify','/api/v2/account/passkeys/remove','/api/v2/passkeys/login/options','/api/v2/passkeys/login/verify'])app.use(path,stagingGlobalAuth);
 app.use('/api',rateLimit(rateOptions('api',60*1000,180)));
 
 
@@ -74,6 +75,23 @@ app.get('/api/auth/session',requireRole('Admin','Student'),(req,res)=>{
   res.json({id:req.auth.id,role:req.auth.role,name:req.auth.name||(req.auth.role==='Admin'?'Administrator':'Student'),workflowEnabled:workflowEnabled()});
 });
 if(workflowEnabled()){
+  const {createAccountSecurityRouter}=require('./routes/accountSecurityRoute');
+  const {createAccountSecurityService}=require('./identity/account-security-service');
+  const {createAccountSecurityRepository}=require('./identity/account-security-repository');
+  const passwordLimit=rateLimit({...rateOptions('account-security',15*60*1000,5),keyGenerator:r=>r.auth.role+':'+r.auth.id});
+  app.use('/api/v2',createAccountSecurityRouter(createAccountSecurityService(createAccountSecurityRepository()),{passwordLimit}));
+  const {createPasskeyRouter}=require('./routes/passkeyRoute');
+  const {createPasskeyService}=require('./identity/passkey-service');
+  const {createPasskeyRepository}=require('./identity/passkey-repository');
+  const {normalizeStaffEmail}=require('./identity/policy');
+  const {createHash}=require('node:crypto');
+  const passkeySource=rateLimit(rateOptions('passkey-source',15*60*1000,hostedStaging?30:12));
+  const passkeyIdentity=rateLimit({...rateOptions('passkey-identity',15*60*1000,8),keyGenerator:r=>createHash('sha256').update((r.body?.role==='Admin'?'Admin':'Student')+':'+(normalizeStaffEmail(r.body?.email)||'invalid')).digest('hex')});
+  // First-party origin and shared IP/global auth quotas have already protected
+  // this boundary. Password and passkey management share one proof quota.
+  app.use('/api/v2',createPasskeyRouter(createPasskeyService(createPasskeyRepository()),{accountLimit:passwordLimit,loginLimit:[passkeySource,passkeyIdentity]}));
+
+  app.post('/api/admin/change-password',(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
   const {createWorkflowRouter}=require('./routes/workflowRoute');
   const {makeService}=require('./workflow/service');
   const {createRepository}=require('./workflow/repository');
@@ -108,7 +126,7 @@ if(workflowEnabled()){
   // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
   app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
   app.use('/api/student',(req,res,next)=>{
-    if(req.method==='POST'&&['/login','/logout','/change-password'].includes(req.path))return next();
+    if(req.method==='POST'&&['/login','/logout'].includes(req.path))return next();
     return res.status(404).json({error:'LEGACY_DISABLED'});
   });
 }else{

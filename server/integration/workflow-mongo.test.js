@@ -407,6 +407,63 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    delete process.env.GRS_STUDENT_MFA_ENCRYPTION_KEY;assert.equal((await signIn(newPassword)).status,503);
    assert.equal(await StudentMfaEvent.countDocuments({accountId:mfaStudent.accountId,kind:'enrolled'}),1);assert.equal(await StudentMfaEvent.countDocuments({accountId:mfaStudent.accountId,kind:'verified'}),1);assert.equal(await StudentSecurityEvent.countDocuments({accountId:mfaStudent.accountId,kind:'login'}),2);secret.fill(0);
   }finally{if(studentMfaHttp)await new Promise(r=>studentMfaHttp.close(r));for(const k of Object.keys(process.env))if(!(k in studentMfaEnv))delete process.env[k];Object.assign(process.env,studentMfaEnv);}
+  // Self-service credential rotation against the actual isolated replica;
+  // concurrent password checks may pass, but only one atomic update can win.
+  const {createAccountSecurityService}=require('../identity/account-security-service'),{createAccountSecurityRepository}=require('../identity/account-security-repository');
+  const {encryptSecret}=require('../identity/mfa-crypto'),bcrypt=require('bcrypt');
+  const accountTime=new Date(),accountStep=Math.floor(accountTime.valueOf()/30000),staffMaterial=randomBytes(32),studentMaterial=randomBytes(32);
+  const accountSecurity=createAccountSecurityService(createAccountSecurityRepository(),{clock:()=>accountTime,keyProvider:r=>r==='Student'?studentMaterial:staffMaterial,required:()=>true});
+  for(const role of ['Admin','Student']){
+   const student=role==='Student',Model=student?Student:Admin,accountId=id(),loginKey=accountId+'@example.invalid',secret=randomBytes(20),prior=randomBytes(24).toString('base64url'),next=randomBytes(24).toString('base64url'),another=randomBytes(24).toString('base64url');
+   await Model.create({_id:accountId,email:loginKey,loginKey,password:await bcrypt.hash(prior,4),mfaEnabled:true,mfaEnabledAt:new Date(accountTime.valueOf()-60000),mfaLastStep:accountStep-1,mfaCipher:encryptSecret(secret,student?studentMaterial:staffMaterial,accountId,student?org:undefined),...(student?{name:'Synthetic account security student',collageId:org,departmentId:baseDept,verifiedEnrollmentAt:new Date(accountTime.valueOf()-60000)}:{})});
+   const a=auth(accountId,role),body={currentPassword:prior,newPassword:next,code:totp(secret,accountStep)};
+   assert.equal((await accountSecurity.status(a)).canChangePassword,true);
+   await assert.rejects(accountSecurity.changePassword(a,{...body,accountId:owner}),/INVALID_INPUT/);
+   await assert.rejects(accountSecurity.changePassword(a,{...body,code:totp(secret,accountStep-1)}),/ACCOUNT_VERIFICATION_FAILED/);
+   const results=await Promise.allSettled([accountSecurity.changePassword(a,body),accountSecurity.changePassword(a,{...body,newPassword:another})]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.filter(r=>r.status==='rejected').length,1);
+   const changed=await Model.findById(accountId).select('+mfaCipher').lean();assert.equal(changed.sessionVersion,1);assert.equal(changed.mfaLastStep,accountStep);assert.equal(changed.mfaEnabled,true);assert.equal(await bcrypt.compare(prior,changed.password),false);assert(await bcrypt.compare(next,changed.password)||await bcrypt.compare(another,changed.password));assert.equal(changed.accountSecurityEvents.length,1);assert.deepEqual(Object.keys(changed.accountSecurityEvents[0]).sort(),['at','kind']);
+   await assert.rejects(accountSecurity.status(a),/SESSION_CHANGED/);const dto=await accountSecurity.status({...a,sessionVersion:1});assert.equal(dto.securityEvents[0].kind,'password_changed');assert(!JSON.stringify(dto).includes(changed.password));assert(!JSON.stringify(dto).includes(changed.mfaCipher));secret.fill(0);
+  }
+  // Embedded passkey state uses the existing isolated collections and account
+  // fences. Both account classes exercise actual Mongo transaction/CAS and
+  // randomized ES256 credentials; no external authenticator or mailbox.
+  const {createPasskeyService}=require('../identity/passkey-service'),{createPasskeyRepository}=require('../identity/passkey-repository');
+  const {createAuthenticator}=require('../test/helpers/webauthn-fixture');
+  const passkeyOrigin='http://localhost:43198',passkeyRp='localhost';
+  for(const role of ['Admin','Student']){
+   const isStudent=role==='Student',Model=isStudent?Student:Admin,accountId=id(),loginKey=accountId+'@example.invalid',secret=randomBytes(20),password=randomBytes(24).toString('base64url');
+   let at=new Date(),step=Math.floor(at.valueOf()/30000);
+   const material=isStudent?studentMaterial:staffMaterial;
+   await Model.create({_id:accountId,email:loginKey,loginKey,password:await bcrypt.hash(password,4),mfaEnabled:true,mfaEnabledAt:new Date(at.valueOf()-60000),mfaLastStep:step-1,mfaCipher:encryptSecret(secret,material,accountId,isStudent?org:undefined),...(isStudent?{name:'Synthetic passkey student',collageId:org,departmentId:baseDept,verifiedEnrollmentAt:new Date(at.valueOf()-60000)}:{})});
+   if(!isStudent)await Membership.create({institutionId:org,adminId:accountId,role:'Resolver',active:true,verifiedAt:new Date(at.valueOf()-60000)});
+   let a=auth(accountId,role);
+   const passkeys=createPasskeyService(createPasskeyRepository(),{clock:()=>at,keyProvider:()=>material,config:()=>({origin:passkeyOrigin,rpID:passkeyRp})}),device=createAuthenticator();
+   assert.deepEqual(await passkeys.list(a),{items:[]});
+   await assert.rejects(passkeys.registerOptions(a,{currentPassword:password,code:totp(secret,step-1),label:'Invalid'}),/PASSKEY_VERIFICATION_FAILED/);
+   const {options}=await passkeys.registerOptions(a,{currentPassword:password,code:totp(secret,step),label:'Isolated device'});
+   const pending=await Model.findById(accountId).select('+passkeyRegistration +passkeyHandle').lean();
+   assert.equal(pending.passkeyRegistration.digest,createHash('sha256').update(options.challenge).digest('hex'));assert.equal(pending.mfaLastStep,step);assert.equal(options.user.id,pending.passkeyHandle);
+   const response=device.register(options,passkeyOrigin);
+   const regRace=await Promise.allSettled([passkeys.registerVerify(a,{response}),passkeys.registerVerify(a,{response})]);assert.equal(regRace.filter(x=>x.status==='fulfilled').length,1);
+   const registered=await Model.findById(accountId).select('+passkeys +passkeyRegistration').lean();assert.equal(registered.passkeys.length,1);assert.equal(registered.passkeyRegistration,undefined);
+   const listed=(await passkeys.list(a)).items[0];assert.deepEqual(Object.keys(listed).sort(),['createdAt','id','label','lastUsedAt']);
+   const defaultProjection=await Model.findById(accountId).lean();assert.equal(defaultProjection.passkeys,undefined);assert.equal(defaultProjection.passkeyHandle,undefined);
+   const login=(await passkeys.loginOptions({role,email:loginKey})).options,assertion=device.assertion(login,passkeyOrigin,pending.passkeyHandle);
+   const loginRace=await Promise.allSettled([passkeys.loginVerify({role,email:loginKey,response:assertion}),passkeys.loginVerify({role,email:loginKey,response:assertion})]);assert.equal(loginRace.filter(x=>x.status==='fulfilled').length,1);assert.equal(loginRace.find(x=>x.status==='fulfilled').value._id,accountId);
+   const logged=await Model.findById(accountId).select('+passkeys +passkeyLoginChallenges').lean();assert.equal(logged.passkeys[0].counter,1);assert.equal(logged.passkeyLoginChallenges.length,0);
+   const lowCounter=(await passkeys.loginOptions({role,email:loginKey})).options;await assert.rejects(passkeys.loginVerify({role,email:loginKey,response:device.assertion(lowCounter,passkeyOrigin,pending.passkeyHandle,1)}),/PASSKEY_INVALID/);
+   const stale=(await passkeys.loginOptions({role,email:loginKey})).options;await Model.updateOne({_id:accountId},{$inc:{sessionVersion:1}});
+   await assert.rejects(passkeys.loginVerify({role,email:loginKey,response:device.assertion(stale,passkeyOrigin,pending.passkeyHandle,2)}),/PASSKEY_INVALID/);
+   a={...a,sessionVersion:1};
+   const unavailable=(await passkeys.loginOptions({role,email:loginKey})).options;
+   if(isStudent)await Student.updateOne({_id:accountId},{$set:{disabled:true}});else await Membership.updateOne({adminId:accountId,institutionId:org},{$set:{active:false}});
+   await assert.rejects(passkeys.loginVerify({role,email:loginKey,response:device.assertion(unavailable,passkeyOrigin,pending.passkeyHandle,2)}),/PASSKEY_INVALID/);
+   if(isStudent)await Student.updateOne({_id:accountId},{$set:{disabled:false}});else await Membership.updateOne({adminId:accountId,institutionId:org},{$set:{active:true}});
+   at=new Date(at.valueOf()+30000);step=Math.floor(at.valueOf()/30000);const removeBody={id:listed.id,currentPassword:password,code:totp(secret,step)};
+   await assert.deepEqual(await passkeys.remove(a,removeBody),{removed:true});
+   const removed=await Model.findById(accountId).select('+passkeys +passkeyLoginChallenges').lean();assert.equal(removed.sessionVersion,2);assert.equal(removed.passkeys.length,0);assert.equal(removed.mfaEnabled,true);assert.equal(removed.passkeyLoginChallenges,undefined);assert.equal(removed.accountSecurityEvents.at(-1).kind,'passkey_removed');
+   await assert.rejects(passkeys.list(a),/PASSKEY_SESSION_CHANGED/);secret.fill(0);
+  }
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 
@@ -446,10 +503,13 @@ test('hosted staging bootstrap and six MFA-backed roles on isolated CI replica',
    const tokenHash=createHash('sha256').update(ch.challenge).digest('hex');const record=await (student?StudentMfaChallenge:MfaChallenge).findOne({tokenHash}).select('+enrollmentCipher +tokenHash').lean();const account=await (student?Student:Admin).findOne({loginKey:email(label)});const secret=decryptSecret(record.enrollmentCipher,Buffer.from(student?env.GRS_STUDENT_MFA_ENCRYPTION_KEY:env.GRS_MFA_ENCRYPTION_KEY,'base64url'),String(account._id),...(student?[org]:[]));
    const code=totp(secret,Math.floor(Date.now()/30000));secret.fill(0);const finish=await post(student?'/api/v2/student-mfa/confirm':'/api/v2/mfa/confirm',{challenge:ch.challenge,code});assert.equal(finish.status,200);const session=finish.headers.get('set-cookie');assert(session.startsWith('__Host-grs_session='));assert.match(session,/Secure/i);cookies[role]=gate+'; '+session.split(';')[0];
    const scope=await fetch(base+'/api/v2/institutions/'+org+'/context',{headers:{cookie:cookies[role]}});assert.equal(scope.status,200);assert.equal((await scope.json()).role,role);
+   const accountStatus=await fetch(base+'/api/v2/account/security',{headers:{cookie:cookies[role]}});assert.equal(accountStatus.status,200);const dto=await accountStatus.json();assert.equal(dto.email,email(label));assert.equal(dto.mfaRequired,true);assert.equal(dto.canChangePassword,true);assert.equal(dto.password,undefined);assert.equal(dto.mfaCipher,undefined);
   }
   const route='/api/v2/institutions/'+org+'/cases',created=await post(route,{title:'Staging verification case',description:'Synthetic case lifecycle',category:'technology'},cookies.Student);assert.equal(created.status,201);const caseId=(await created.json()).id;assert(caseId);assert.equal(await Case.countDocuments(),1);
   assert.equal((await fetch(base+route,{headers:{cookie:cookies.InstitutionAdmin}})).status,403);assert.equal((await fetch(base+'/api/v2/institutions/'+org+'/audit/'+caseId,{headers:{cookie:cookies.Auditor}})).status,200);
   assert.equal((await fetch(base+'/api/college',{headers:{cookie:cookies.Student}})).status,404);assert.equal((await fetch(base+route,{headers:{cookie:gate}})).status,401);
+  assert.equal((await fetch(base+'/api/v2/account/security',{headers:{cookie:gate}})).status,401);
+  assert.equal((await post('/api/student/change-password',{},cookies.Student)).status,404);assert.equal((await post('/api/admin/change-password',{},cookies.InstitutionAdmin)).status,404);
   await post('/api/student/logout',{userId:String((await Student.findOne({loginKey:email('student')}))._id)},cookies.Student);assert.equal((await fetch(base+'/api/auth/session',{headers:{cookie:cookies.Student}})).status,401);
  }finally{if(server)await new Promise(r=>server.close(r));await mongoose.disconnect();for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);}
 });

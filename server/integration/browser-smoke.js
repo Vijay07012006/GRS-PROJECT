@@ -4,14 +4,15 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{ran
 const userPass=()=>randomBytes(32).toString('hex');
 const protectedOrigin='http://127.0.0.1:43198',staticOrigin='http://127.0.0.1:43199';
 let stage='startup',fixture,staticServer,browser;
-function startFixture(pass){
+function startFixture(pass,mfa=false){
  return new Promise((resolve,reject)=>{
-  fixture=spawn(process.execPath,[path.join(__dirname,'fixture-server.js')],{env:{...process.env,GRS_FIXTURE_PASSWORD:pass},stdio:['ignore','pipe','pipe']});
+  fixture=spawn(process.execPath,[path.join(__dirname,'fixture-server.js')],{env:{...process.env,GRS_FIXTURE_PASSWORD:pass,GRS_FIXTURE_MFA:String(mfa)},stdio:['ignore','pipe','pipe']});
   const timer=setTimeout(()=>reject(Error('Fixture readiness timeout')),45000);let output='';
   fixture.stdout.on('data',chunk=>{output=(output+chunk.toString()).slice(-300);if(output.includes('ISOLATED_UI_FIXTURE_READY')){clearTimeout(timer);resolve();}});
   fixture.stderr.on('data',()=>{});fixture.once('exit',()=>{clearTimeout(timer);reject(Error('Fixture exited'));});
  });
 }
+async function stopFixture(){if(fixture){const old=fixture;fixture=null;await new Promise((resolve,reject)=>{if(old.exitCode!==null)return resolve();const timer=setTimeout(()=>reject(Error('Fixture shutdown timeout')),15000);old.once('exit',()=>{clearTimeout(timer);resolve();});old.kill('SIGTERM');});}}
 const waitVisible=locator=>locator.waitFor({state:'visible',timeout:15000});
 const assertNoOverflow=async page=>{const widths=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:window.innerWidth}));assert(widths.doc<=widths.viewport+2,'horizontal overflow '+widths.doc+'/'+widths.viewport);};
 async function publicChecks(){
@@ -42,7 +43,7 @@ async function publicChecks(){
   stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
   stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
   stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
-  stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected (?:pilot|workspace)|Sign in/i}).count(),0);
+  stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected (?:pilot|workspace)|Sign in/i}).count(),0);assert.equal(await page.getByRole('button',{name:'Account & security'}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
 }
@@ -113,11 +114,75 @@ async function protectedChecks(pass){
      const [download]=await Promise.all([page.waitForEvent('download'),link.click()]);assert.equal(download.suggestedFilename(),'fictional-note.txt');assert.equal(await fs.readFile(await download.path(),'utf8'),'Synthetic browser evidence only');
     }
    }
+   stage='protected account preferences '+role;
+   await page.getByRole('button',{name:'Account & security',exact:true}).click();
+   await waitVisible(page.getByRole('heading',{name:'Profile details',exact:true}));
+   await waitVisible(page.getByText('fixture-'+account+'@example.invalid',{exact:true}));
+   await waitVisible(page.getByRole('heading',{name:'Appearance',exact:true}));
+   await waitVisible(page.getByRole('heading',{name:'Security activity',exact:true}));
+   await waitVisible(page.getByText(/Password changes require an enrolled, verified authenticator/));
+   assert.equal(await page.locator('#grs-current-password').count(),0);
+   await page.locator('input[name="grs-theme"][value="dark"]').check();
+   await page.locator('.grs-workspace[data-theme="dark"]').waitFor();
+   await assertNoOverflow(page);
+   if(student){await page.reload();await page.locator('.grs-workspace[data-theme="dark"]').waitFor();await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByRole('heading',{name:'Appearance',exact:true}));}
+   await page.locator('input[name="grs-theme"][value="light"]').check();
+   await page.locator('.grs-workspace[data-theme="light"]').waitFor();
    await assertNoOverflow(page);assert.equal(errors,0);
    stage='protected sign-out '+role;await page.getByRole('button',{name:'Sign out'}).click();await page.waitForURL(protectedOrigin+'/');assert.equal((await context.cookies()).some(c=>c.name==='grs_dev_session'),false);
   }finally{await context.close();}
  }
  stage='protected recovery route';const page=await browser.newPage();try{await page.goto(protectedOrigin+'/recover-student');await waitVisible(page.getByRole('heading',{name:'Reset student password'}));}finally{await page.close();}
+}
+// Real browser enrollment and WebAuthn with a disposable, user-verified
+// Chromium virtual authenticator. Neither the QR nor its setup key is logged.
+function decodeSetupKey(text){
+ const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let n=0,bits=0;const bytes=[];
+ if(typeof text!=='string'||! /^[A-Z2-7]{32}$/.test(text))throw Error('Unexpected synthetic enrollment key');
+ for(const c of text){n=(n<<5)|alphabet.indexOf(c);bits+=5;if(bits>=8){bits-=8;bytes.push((n>>>bits)&255);n&=(1<<bits)-1;}}
+ return Buffer.from(bytes);
+}
+async function mfaAccountChecks(student){
+ stage='MFA and passkey fixture startup';const password=userPass(),newPassword=userPass();await startFixture(password,true);
+ const origin='http://localhost:43198',loginPath=student?'/login':'/admin-login',email='fixture-'+(student?'student':'institution-admin')+'@example.invalid';
+ const ctx=await browser.newContext({viewport:{width:390,height:844}}),page=await ctx.newPage();let secret,last=-1,errors=0,external=0;
+ page.on('pageerror',()=>errors++);page.on('request',r=>{const u=new URL(r.url());if(['http:','https:'].includes(u.protocol)&&u.origin!==origin)external++;});
+ const fresh=async()=>{const {totp}=require('../identity/mfa-crypto');for(let a=0;a<35;a++){const now=Math.floor(Date.now()/30000),step=Math.max(now,last+1);if(step<=now+1){last=step;return totp(secret,step);}await new Promise(r=>setTimeout(r,1000));}throw Error('Synthetic TOTP time window unavailable');};
+ try{
+  stage='MFA enrollment and reveal '+email.split('@')[0];await page.goto(origin+loginPath);
+  await page.locator('#auth-email').fill(email);await page.locator('#auth-password').fill(password);
+  await page.getByRole('button',{name:student?'Sign In to Portal':'Admin Login',exact:true}).click();
+  await waitVisible(page.getByRole('heading',{name:'Set up your authenticator'}));
+  assert.equal(await page.locator('#auth-setup-key').inputValue(),'');assert.equal(await page.locator('svg[aria-label="Private authenticator enrollment QR code"]').count(),0);
+  await page.getByRole('button',{name:'Show QR code',exact:true}).click();await waitVisible(page.locator('svg[aria-label="Private authenticator enrollment QR code"]'));
+  assert.equal(await page.locator('#auth-setup-key').inputValue(),'');assert.equal(await page.locator('body').evaluate(el=>el.outerHTML.includes('otpauth://')),false);
+  await assertNoOverflow(page);
+  await page.getByRole('button',{name:'Show key',exact:true}).click();secret=decodeSetupKey(await page.locator('#auth-setup-key').inputValue());assert.equal(await page.locator('svg[aria-label="Private authenticator enrollment QR code"]').count(),0);
+  await page.getByRole('button',{name:'Hide key',exact:true}).click();assert.equal(await page.locator('#auth-setup-key').inputValue(),'');
+  await page.locator('#auth-code').fill(await fresh());await page.getByRole('button',{name:'Verify and sign in',exact:false}).click();await page.waitForURL(origin+'/workflow');
+  await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.locator('#grs-current-password'));await waitVisible(page.getByText('Enrolled',{exact:true}));
+  stage='virtual authenticator registration';
+  const cdp=await ctx.newCDPSession(page);await cdp.send('WebAuthn.enable');const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  await page.getByRole('button',{name:'Register a passkey',exact:true}).click();const enroll=page.getByRole('form',{name:'Register a passkey'});
+  await enroll.getByLabel('Device label').fill('Synthetic virtual key');await enroll.getByLabel('Current password').fill(password);await enroll.getByLabel('Fresh authenticator code').fill(await fresh());
+  await enroll.getByRole('button',{name:'Verify and register',exact:true}).click();await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));
+  const authKeys=await cdp.send('WebAuthn.getCredentials',{authenticatorId});assert.equal(authKeys.credentials.length,1);
+  await assertNoOverflow(page);
+  stage='passkey sign-in';await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.waitForURL(origin+'/');await page.goto(origin+loginPath);
+  await page.locator('#auth-email').fill(email);await page.getByRole('button',{name:'Sign in with a passkey',exact:true}).click();await page.waitForURL(origin+'/workflow');
+  await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));
+  stage='password change and session revocation';const currentCookie=(await ctx.cookies()).find(c=>c.name==='grs_dev_session');assert(currentCookie?.httpOnly);
+  await page.locator('#grs-current-password').fill(password);await page.locator('#grs-new-password').fill(newPassword);await page.locator('#grs-confirm-password').fill(newPassword);await page.locator('#grs-password-code').fill(await fresh());
+  await page.getByRole('button',{name:'Change password and sign out all sessions',exact:true}).click();await page.waitForURL(origin+loginPath);await waitVisible(page.getByText(/Password changed. Please sign in again/));
+  assert.equal((await ctx.cookies()).some(c=>c.name==='grs_dev_session'),false);
+  const stale=await fetch(origin+'/api/auth/session',{headers:{Cookie:'grs_dev_session='+currentCookie.value}});assert.equal(stale.status,401);
+  stage='new password login';await page.locator('#auth-email').fill(email);await page.locator('#auth-password').fill(newPassword);await page.getByRole('button',{name:student?'Sign In to Portal':'Admin Login',exact:true}).click();await waitVisible(page.getByRole('heading',{name:'Verify your sign-in'}));
+  assert.equal(await page.locator('#auth-setup-key').count(),0);await page.locator('#auth-code').fill(await fresh());await page.getByRole('button',{name:'Verify and sign in',exact:false}).click();await page.waitForURL(origin+'/workflow');
+  await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByText('Password changed',{exact:true}));
+  stage='passkey removal';await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));await page.getByRole('button',{name:'Remove',exact:true}).click();const removal=page.getByRole('form',{name:'Remove a passkey'});await removal.getByLabel('Current password').fill(newPassword);await removal.getByLabel('Fresh authenticator code').fill(await fresh());await removal.getByRole('button',{name:'Remove passkey and sign out',exact:true}).click();await page.waitForURL(origin+loginPath);
+  assert.equal((await ctx.cookies()).some(c=>c.name==='grs_dev_session'),false);assert.equal(errors,0);assert.equal(external,0);
+  await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});await cdp.detach();
+ }finally{secret?.fill(0);await ctx.close();await stopFixture();}
 }
 async function main(){
  if(process.env.GITHUB_ACTIONS!=='true'&&process.env.GRS_ISOLATED_BROWSER_TEST!=='true')throw Error('Explicit isolated browser check required');
@@ -125,7 +190,7 @@ async function main(){
  if(process.env.GITHUB_ACTIONS==='true'&&publicOnly)throw Error('CI cannot skip protected tests');
  const executablePath=process.env.GITHUB_ACTIONS!=='true'&&process.env.GRS_ISOLATED_BROWSER_TEST==='true'?process.env.GRS_LOCAL_BROWSER_EXECUTABLE:undefined;
  browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
- try{await stagingGateBrowserChecks();await publicChecks();if(publicOnly)console.log('Local public fictional browser checks passed');else{await protectedChecks(userPass());console.log('Browser smoke passed: public six-role simulation, protected six-role scopes, reports, evidence download, mobile layout, session and recovery route.');}}
- finally{await browser.close();if(staticServer)await new Promise(r=>staticServer.close(r));if(fixture&&!fixture.killed){fixture.kill('SIGTERM');await new Promise(resolve=>{if(fixture.exitCode!==null)return resolve();fixture.once('exit',resolve);setTimeout(resolve,8000).unref();});}}
+ try{await stagingGateBrowserChecks();await publicChecks();if(publicOnly)console.log('Local public fictional browser checks passed');else{await protectedChecks(userPass());await stopFixture();await mfaAccountChecks(true);await mfaAccountChecks(false);console.log('Account settings, QR enrollment, virtual passkey registration/sign-in/removal, and password change verified in student and staff browsers.');console.log('Browser smoke passed: public six-role simulation, protected six-role scopes, reports, evidence download, mobile layout, session and recovery route.');}}
+ finally{await browser.close();if(staticServer)await new Promise(r=>staticServer.close(r));await stopFixture();}
 }
 main().catch(e=>{console.error('Isolated browser verification failed at '+stage+' ('+(e?.name||'Error')+')');if(/strict mode violation/i.test(String(e?.message)))console.error('Locator matched multiple elements');if(/timeout/i.test(String(e?.message)))console.error('Locator or operation timed out');if(e?.code==='ERR_ASSERTION'){const line=String(e.stack).split('\n').find(x=>/browser-smoke\.js:[0-9]+:[0-9]+/.test(x));if(line)console.error(line.trim());if(typeof e.actual==='number'&&typeof e.expected==='number')console.error('Numeric assertion: '+e.actual+' expected '+e.expected);if(/^horizontal overflow [0-9]+\/[0-9]+$/.test(e.message))console.error(e.message);}process.exitCode=1;});
