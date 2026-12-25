@@ -12,6 +12,7 @@ const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffI
 const ProvisionEvent=require('../model/IdentityProvisionEvent');
 const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
 const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
+const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const {makeService}=require('../workflow/service'),{createRepository}=require('../workflow/repository');
 let server,owned=false,stopping=false;
 async function clean(){
@@ -27,14 +28,15 @@ async function main(){
  const hello=await mongoose.connection.db.admin().command({hello:1});
  if(hello.setName!=='grsrs'||mongoose.connection.name!==name||(await mongoose.connection.db.listCollections().toArray()).length)throw Error('Unexpected test database');
  await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
- for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent]){await model.createCollection();await model.createIndexes();}
+ for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent]){await model.createCollection();await model.createIndexes();}
  const college=await College.create({name:'Fictional North Campus',code:'DEMO-NORTH'}),institutionId=String(college._id);
  // A temporary synthetic-only passphrase is supplied by the test runner,
  // never returned, stored in source, printed or used by production.
  const pass=process.env.GRS_FIXTURE_PASSWORD;
  if(typeof pass!=='string'||pass.length<16||Buffer.byteLength(pass)>72)throw Error('Synthetic fixture credential missing');
  const hash=await bcrypt.hash(pass,10);
- const student=await Student.create({name:'Fictional Student',fatherName:'Fictional Parent',email:'fixture-student@example.invalid',gender:'unspecified',password:hash,address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000',collageId:college._id,verifiedEnrollmentAt:new Date()});
+ const campus=await Unit.create({institutionId:college._id,kind:'campus',code:'BASE-CAMPUS',name:'Fictional base campus'}),department=await Unit.create({institutionId:college._id,kind:'department',code:'BASE-DEPT',name:'Fictional student department',parentCampusId:campus._id});
+ const student=await Student.create({name:'Fictional Student',email:'fixture-student@example.invalid',loginKey:'fixture-student@example.invalid',password:hash,collageId:college._id,departmentId:department._id,verifiedEnrollmentAt:new Date()});
  const staff={};
  for(const [label,role] of [['triage','Triage'],['resolver','Resolver'],['supervisor','Supervisor'],['institution-admin','InstitutionAdmin'],['auditor','Auditor']]){
   const account=await Admin.create({email:'fixture-'+label+'@example.invalid',loginKey:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);

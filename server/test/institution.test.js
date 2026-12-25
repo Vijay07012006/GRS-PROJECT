@@ -4,21 +4,21 @@ const {createInstitutionService}=require('../institution/service');
 const {PolicyError}=require('../workflow/policy');
 const id=c=>c.repeat(24),org=id('a'),other=id('b'),admin=id('c'),auditor=id('d'),student=id('e'),campus=id('f'),department=id('1');
 function fixture(){
- const rows=[],events=[],members=[{_id:id('2'),institutionId:org,adminId:admin,role:'InstitutionAdmin',active:true,verifiedAt:new Date(),password:'synthetic-not-a-credential'},{_id:id('3'),institutionId:other,adminId:id('4'),role:'Resolver',active:true}];
+ let activeEnrollment=false;const rows=[],events=[],members=[{_id:id('2'),institutionId:org,adminId:admin,role:'InstitutionAdmin',active:true,verifiedAt:new Date(),password:'synthetic-not-a-credential'},{_id:id('3'),institutionId:other,adminId:id('4'),role:'Resolver',active:true}];
  let n=5;
  const find=(o,i)=>rows.find(x=>x.institutionId===o&&x._id===i),page=(list,o,limit,before)=>list.filter(x=>x.institutionId===o&&(!before||x._id<before)).sort((a,b)=>b._id.localeCompare(a._id)).slice(0,limit);
  const repo={assertReady:async()=>{},transaction:fn=>fn('test'),checkActor:async(a,o,s,write)=>{assert.equal(s,'test');if(a.org!==o||!a.verified)throw new PolicyError('FORBIDDEN');if(write)assert(a.role!=='Auditor'||a.id===auditor);return {id:a.id,role:a.role,institutionId:o,verified:a.verified};},
  units:(o,l,b)=>page(rows,o,l,b),memberships:(o,l,b)=>page(members,o,l,b),events:(o,l,b)=>page(events,o,l,b),
- unit:find,fenceCampus:(o,i)=>{const row=find(o,i);return row?.active&&row.kind==='campus';},activeChildren:(o,i)=>rows.some(x=>x.institutionId===o&&x.parentCampusId===i&&x.active),
+ unit:find,fenceCampus:(o,i)=>{const row=find(o,i);return row?.active&&row.kind==='campus';},activeEnrollments:async()=>activeEnrollment,activeChildren:(o,i)=>rows.some(x=>x.institutionId===o&&x.parentCampusId===i&&x.active),
  create:async data=>{if(rows.some(x=>x.institutionId===data.institutionId&&x.kind===data.kind&&x.code===data.code))throw new PolicyError('CONFLICT');const row={...data,_id:data.kind==='campus'?campus:department,updatedAt:new Date()};rows.push(row);return row;},
  change:(o,i,r,patch)=>{const row=find(o,i);if(!row||row.revision!==r||!row.active)return null;Object.assign(row,patch,{revision:r+1});return row;},event:data=>events.push({...data,_id:id(String(n++)),hidden:'redacted'})};
- return {service:createInstitutionService(repo),rows,events};
+ return {service:createInstitutionService(repo),rows,events,setEnrollment:v=>{activeEnrollment=v;}};
 }
 const auth=(id,role,orgId=org,verified=true)=>({id,role,org:orgId,verified});
 const owner=auth(admin,'InstitutionAdmin'),readOnly=auth(auditor,'Auditor'),learner=auth(student,'Student');
 const campusBody={kind:'campus',code:'NORTH',name:'North Campus',parentCampusId:null};
 test('tenant administration validates roles, closed payloads, parent references and revision',async()=>{
- const {service,rows,events}=fixture();
+ const {service,rows,events,setEnrollment}=fixture();
  await assert.rejects(service.create(learner,org,campusBody),/FORBIDDEN/);
  await assert.rejects(service.create(readOnly,org,campusBody),/FORBIDDEN/);
  await assert.rejects(service.create(owner,other,campusBody),/FORBIDDEN/);
@@ -33,6 +33,7 @@ test('tenant administration validates roles, closed payloads, parent references 
  await assert.rejects(service.change(owner,org,department,{action:'rename',expectedRevision:1,name:'New'}),/CONFLICT/);
  await assert.rejects(service.change(owner,org,department,{action:'rename',expectedRevision:0,name:'New',role:'Supervisor'}),/INVALID_INPUT/);
  const renamed=await service.change(owner,org,department,{action:'rename',expectedRevision:0,name:'Computing'});assert.equal(renamed.revision,1);
+ setEnrollment(true);await assert.rejects(service.change(owner,org,department,{action:'archive',expectedRevision:1}),/ACTIVE_ENROLLMENTS/);setEnrollment(false);
  await service.change(owner,org,department,{action:'archive',expectedRevision:1});
  await service.change(owner,org,campus,{action:'archive',expectedRevision:0});
  await assert.rejects(service.create(owner,org,{kind:'department',code:'CS',name:'CS',parentCampusId:campus}),/INVALID_PARENT/);

@@ -25,8 +25,12 @@ function requireRole(...roles){
    if(claims.authVersion!==4||!Number.isSafeInteger(claims.sessionVersion)||claims.sessionVersion<0)return res.status(401).json({msg:"Sign in again"});
    const Model=claims.role==="Admin"?Admin:claims.role==="Student"?Student:null;
    if(!Model)return res.status(403).json({msg:"Forbidden"});
-   const user=await Model.findById(claims.id).select("sessionVersion disabled name loginKey email mfaEnabled");
+   const user=await Model.findById(claims.id).select("sessionVersion disabled name loginKey email mfaEnabled verifiedEnrollmentAt");
    if(!user||user.disabled===true||versionOf(user)!==claims.sessionVersion){clearSessionCookie(res);return res.status(401).json({msg:"Sign in again"});}
+   if(claims.role==='Student'){
+    const managed=typeof user.loginKey==='string';
+    if((workflowEnabled()&&(!managed||normalizeStaffEmail(user.loginKey)!==user.loginKey||user.email!==user.loginKey||!(user.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(user.verifiedEnrollmentAt.valueOf())||user.verifiedEnrollmentAt>new Date()))||(!workflowEnabled()&&managed)){clearSessionCookie(res);return res.status(403).json({msg:'Forbidden'});}
+   }
    if(claims.role==='Admin'){
     const managed=typeof user.loginKey==='string';
     // Managed pilot staff must never inherit legacy broad Admin privileges.

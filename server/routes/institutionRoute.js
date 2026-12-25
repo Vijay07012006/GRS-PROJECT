@@ -1,7 +1,7 @@
 const express=require('express');
 const {requireRole}=require('../middleware/auth');
 const {PolicyError}=require('../workflow/policy');
-const codes={FORBIDDEN:403,INVALID_ID:400,INVALID_INPUT:400,INVALID_PARENT:400,NOT_FOUND:404,CONFLICT:409,ACTIVE_DEPARTMENTS:409};
+const codes={FORBIDDEN:403,INVALID_ID:400,INVALID_INPUT:400,INVALID_PARENT:400,NOT_FOUND:404,CONFLICT:409,ACTIVE_DEPARTMENTS:409,ACTIVE_ENROLLMENTS:409};
 function createInstitutionRouter(service){
  const router=express.Router();
  const root='/institutions/:institutionId/administration';

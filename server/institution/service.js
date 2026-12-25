@@ -47,6 +47,7 @@ function createInstitutionService(repo){
    const row=await repo.unit(a.institutionId,unitId,s);if(!row)fail('NOT_FOUND');
    if(!row.active||row.revision!==body.expectedRevision)fail('CONFLICT');
    if(body.action==='archive'&&row.kind==='campus'&&await repo.activeChildren(a.institutionId,unitId,s))fail('ACTIVE_DEPARTMENTS');
+   if(body.action==='archive'&&row.kind==='department'&&await repo.activeEnrollments(a.institutionId,unitId,s))fail('ACTIVE_ENROLLMENTS');
    const next=await repo.change(a.institutionId,unitId,body.expectedRevision,patch,s);if(!next)fail('CONFLICT');
    await repo.event({institutionId:a.institutionId,unitId:next._id,actorId:a.id,kind:body.action==='rename'?'renamed':'archived',revision:next.revision,at:new Date()},s);
    return unitDTO(next);

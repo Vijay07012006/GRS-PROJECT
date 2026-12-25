@@ -2,6 +2,7 @@ const mongoose=require('mongoose');
 const Admin=require('../model/Admin');
 const Student=require('../model/student');
 const College=require('../model/collage');
+const Unit=require('../model/InstitutionUnit');
 const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const {PolicyError,roles}=require('./policy');
@@ -12,7 +13,7 @@ const sessionMatch=version=>version===0?{$or:[{sessionVersion:0},{sessionVersion
 const validDate=value=>value instanceof Date&&Number.isFinite(value.valueOf())&&value<=now();
 const norm=row=>({...row,_id:String(row._id),institutionId:String(row.institutionId),studentId:String(row.studentId),assigneeId:row.assigneeId?String(row.assigneeId):null});
 function deny(code='FORBIDDEN'){throw new PolicyError(code);}
-function createRepository(models={Admin,Student,College,Membership,Case},connection=mongoose.connection){
+function createRepository(models={Admin,Student,College,Membership,Case,Unit},connection=mongoose.connection){
  async function transaction(work){
   const session=await connection.startSession();
   try{
@@ -21,15 +22,20 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
    return result;
   }finally{await session.endSession();}
  }
+ async function activeDepartment(institutionId,departmentId,s){
+  if(!departmentId)return null;const department=await models.Unit.findOne({_id:departmentId,institutionId,kind:'department',active:true}).select('_id parentCampusId').session(s).lean();
+  if(!department?.parentCampusId||!await models.Unit.exists({_id:department.parentCampusId,institutionId,kind:'campus',active:true}).session(s))return null;
+  return String(department._id);
+ }
  async function checkActor(auth,institutionId,session,write=false){
   if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
   const college=await models.College.exists({_id:institutionId}).session(session);
   if(!college)deny();
   if(auth.role==='Student'){
-   const filter={_id:auth.id,collageId:institutionId,...active,...sessionMatch(auth.sessionVersion),verifiedEnrollmentAt:{$type:'date',$lte:now()}};
-   const row=write?await models.Student.findOneAndUpdate(filter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id verifiedEnrollmentAt'):await models.Student.findOne(filter).select('_id verifiedEnrollmentAt').session(session).lean();
-   if(!row||!validDate(row.verifiedEnrollmentAt))deny();
-   return {id:auth.id,institutionId,role:'Student',verified:true};
+   const filter={_id:auth.id,collageId:institutionId,...active,...managedFilter,...sessionMatch(auth.sessionVersion),verifiedEnrollmentAt:{$type:'date',$lte:now()}};
+   const row=write?await models.Student.findOneAndUpdate(filter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id verifiedEnrollmentAt departmentId'):await models.Student.findOne(filter).select('_id verifiedEnrollmentAt departmentId').session(session).lean();
+   if(!row||!validDate(row.verifiedEnrollmentAt))deny();const departmentId=await activeDepartment(institutionId,row.departmentId,session);if(!departmentId)deny();
+   return {id:auth.id,institutionId,departmentId,role:'Student',verified:true};
   }
   const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion),...(auth.role==='Admin'?managedFilter:{})};
   const account=write?await models.Admin.findOneAndUpdate(accountFilter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id'):await models.Admin.findOne(accountFilter).select('_id').session(session).lean();
@@ -43,8 +49,8 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
   if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
   const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion),...(auth.role==='Admin'?managedFilter:{})};
   if(auth.role==='Student'){
-   const row=await models.Student.findOne({...accountFilter,verifiedEnrollmentAt:{$type:'date',$lte:now()}}).select('collageId verifiedEnrollmentAt').session(session).lean();
-   if(!row||!row.collageId||!validDate(row.verifiedEnrollmentAt))return [];
+   const row=await models.Student.findOne({...accountFilter,...managedFilter,verifiedEnrollmentAt:{$type:'date',$lte:now()}}).select('collageId verifiedEnrollmentAt departmentId').session(session).lean();
+   if(!row||!row.collageId||!validDate(row.verifiedEnrollmentAt)||!await activeDepartment(String(row.collageId),row.departmentId,session))return [];
    const college=await models.College.findOne({_id:row.collageId}).select('name').session(session).lean();
    return college?[{institutionId:String(college._id),name:college.name,role:'Student'}]:[];
   }

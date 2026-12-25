@@ -12,6 +12,8 @@ const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffI
 const ProvisionEvent=require('../model/IdentityProvisionEvent');
 const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
 const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
+const StudentSecurityEvent=require('../model/StudentSecurityEvent');
+const {createStudentEnrollmentService}=require('../identity/student-enrollment-service'),{createStudentEnrollmentRepository}=require('../identity/student-enrollment-repository');
 const {createHash}=require('node:crypto');
 const {totp,decryptSecret,encodeBase32}=require('../identity/mfa-crypto');
 const {createRecoveryService}=require('../identity/recovery-service'),{createRecoveryRepository}=require('../identity/recovery-repository');
@@ -39,10 +41,12 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
-  const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
+  const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();
+  await Unit.insertMany([{_id:baseCampus,institutionId:org,kind:'campus',code:'BASE',name:'Synthetic base campus'},{_id:baseDept,institutionId:org,kind:'department',code:'CORE',name:'Synthetic core',parentCampusId:baseCampus},{_id:otherCampus,institutionId:otherOrg,kind:'campus',code:'BASE',name:'Other synthetic campus'},{_id:otherDept,institutionId:otherOrg,kind:'department',code:'CORE',name:'Other synthetic dept',parentCampusId:otherCampus}]);
+  const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,departmentId:oid===org?baseDept:otherDept,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',email:sid+'@example.invalid',loginKey:sid+'@example.invalid',password:randomBytes(32).toString('hex')});
   await Student.insertMany([student(owner,org),student(otherStudent,otherOrg),student(unverified,org,false)]);
   const memberships=[[triage,'Triage',org],[resolver,'Resolver',org],[supervisor,'Supervisor',org],[auditor,'Auditor',org],[otherResolver,'Resolver',otherOrg],[institutionAdmin,'InstitutionAdmin',org]];
   await Admin.insertMany(memberships.map(([id])=>({_id:id,email:id+'@example.invalid',loginKey:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
@@ -120,12 +124,14 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    assert.equal((await req(org,'/units',owner,'Student')).status,403);
    assert.equal((await req(otherOrg,'/units',institutionAdmin,'Admin')).status,403);
    assert.equal((await req(org,'/units',institutionAdmin,'Admin',{method:'POST',headers:{Origin:'https://hostile.example.invalid','Content-Type':'application/json'},body:JSON.stringify(campusBody)})).status,403);
-   const listed=await req(org,'/units',institutionAdmin,'Admin');assert.equal(listed.status,200);assert.equal((await listed.json()).items.length,2);
+   const listed=await req(org,'/units',institutionAdmin,'Admin');assert.equal(listed.status,200);assert.equal((await listed.json()).items.length,4);
    const redactedAudit=await req(org,'/events',auditor,'Admin');assert.equal(redactedAudit.status,200);assert.equal((await redactedAudit.json()).items.length,5);
    assert.equal((await req(org,'/memberships',auditor,'Admin')).status,403);
    const post=await req(org,'/units',institutionAdmin,'Admin',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({...campusBody,code:'SOUTH'})});assert.equal(post.status,201);
   }finally{if(httpServer)await new Promise(r=>httpServer.close(r));for(const k of Object.keys(process.env))if(!(k in savedEnv))delete process.env[k];Object.assign(process.env,savedEnv);}
 
+  // A department with active verified students cannot be archived.
+  await assert.rejects(control.change(ownerAuth,org,baseDept,{action:'archive',expectedRevision:0}),/ACTIVE_ENROLLMENTS/);
   // Governance requires both a verified InstitutionAdmin membership and the
   // separately bootstrapped owner grant. Only pre-provisioned test identities are used.
   const staffA=id(),staffB=id(),ordinaryAdmin=id();
@@ -231,6 +237,22 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    process.env.GRS_REQUIRE_STAFF_MFA='false';const stillMfa=await signIn(newPassword);assert.equal(stillMfa.status,202);assert.equal((await stillMfa.json()).enrollmentRequired,false);
    delete process.env.GRS_MFA_ENCRYPTION_KEY;assert.equal((await signIn(newPassword)).status,503);assert.equal(await MfaEvent.countDocuments({accountId:mfaStaff.accountId,kind:'enrolled'}),1);assert.equal(await MfaEvent.countDocuments({accountId:mfaStaff.accountId,kind:'verified'}),1);secret.fill(0);
   }finally{if(mfaHttp)await new Promise(r=>mfaHttp.close(r));for(const k of Object.keys(process.env))if(!(k in mfaEnv))delete process.env[k];Object.assign(process.env,mfaEnv);}
+  // Student enrollment uses a minimal managed identity in an active, scoped
+  // department and an explicit operator proof. Cross-tenant and archive gates remain enforced.
+  const students=createStudentEnrollmentService(createStudentEnrollmentRepository());const studentOp=(mode,input)=>runOperator({config:{mode,name,marker},connection:mongoose.connection,service:{provisionStudent:students.provision,revokeStudent:students.revoke},input});
+  const studentPassword=randomBytes(24).toString('base64url'),newStudentEmail='verified.student@example.invalid',enrollBody={institutionId:org,departmentId:baseDept,email:newStudentEmail,displayName:'Synthetic verified student',password:studentPassword};
+  await assert.rejects(studentOp('provision-student',{...enrollBody,departmentId:otherDept}),/INVALID_DEPARTMENT/);await assert.rejects(studentOp('provision-student',{...enrollBody,departmentId:dept.id}),/INVALID_DEPARTMENT/);
+  const enrollment=await studentOp('provision-student',enrollBody);assert.equal(enrollment.status,'created');assert.equal((await studentOp('provision-student',{...enrollBody,password:randomBytes(24).toString('base64url')})).status,'already_exists');
+  const enrolledStudent=await Student.findById(enrollment.accountId).lean();assert.equal(enrolledStudent.departmentId.toString(),baseDept);assert.equal(enrolledStudent.fatherName,undefined);assert.equal(enrolledStudent.mobile,undefined);assert.equal(enrolledStudent.address,undefined);assert.equal(enrolledStudent.dob,undefined);assert.notEqual(enrolledStudent.password,studentPassword);
+  const enrolledAuth=auth(enrollment.accountId,'Student');assert.equal((await service.contexts(enrolledAuth)).items[0].institutionId,org);await assert.rejects(service.create(enrolledAuth,otherOrg,body),/FORBIDDEN/);
+  const studentCase=await service.create(enrolledAuth,org,{...body,title:'Synthetic enrolled student case'});assert(studentCase.id);
+  await assert.rejects(studentOp('revoke-student',{institutionId:otherOrg,accountId:enrollment.accountId}),/NOT_FOUND/);
+  const sEnv={...process.env};let studentHttp;
+  try{Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});delete require.cache[require.resolve('../index')];studentHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>studentHttp.once('listening',r));const base='http://127.0.0.1:'+studentHttp.address().port;
+   const login=()=>fetch(base+'/api/student/login',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({email:newStudentEmail.toUpperCase(),password:studentPassword})});const logged=await login();assert.equal(logged.status,200);const data=await logged.json();assert.equal(data.studentId,enrollment.accountId);assert.equal(data.email,undefined);const cookie=logged.headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,200);
+   await studentOp('revoke-student',{institutionId:org,accountId:enrollment.accountId});assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,401);assert.equal((await login()).status,401);assert.equal(await StudentSecurityEvent.countDocuments({accountId:enrollment.accountId,kind:'login'}),1);
+  }finally{if(studentHttp)await new Promise(r=>studentHttp.close(r));for(const k of Object.keys(process.env))if(!(k in sEnv))delete process.env[k];Object.assign(process.env,sEnv);}
+  await assert.rejects(service.read(enrolledAuth,org,studentCase.id),/FORBIDDEN/);assert.equal(await Case.countDocuments({_id:studentCase.id,institutionId:org}),1);assert.equal(await ProvisionEvent.countDocuments({subjectId:enrollment.accountId}),2);
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 
