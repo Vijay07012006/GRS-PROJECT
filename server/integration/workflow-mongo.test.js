@@ -15,10 +15,12 @@ const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../mo
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
 const CaseEvidence=require('../model/CaseEvidence');
+const StudentRecovery=require('../model/StudentRecovery'),StudentRecoveryEvent=require('../model/StudentRecoveryEvent');
 const {createSlaPolicyService}=require('../institution/sla-policy-service'),{createSlaPolicyRepository}=require('../institution/sla-policy-repository');
 const {createStudentEnrollmentService}=require('../identity/student-enrollment-service'),{createStudentEnrollmentRepository}=require('../identity/student-enrollment-repository');
 const {createHash}=require('node:crypto');
 const {totp,decryptSecret,encodeBase32}=require('../identity/mfa-crypto');
+const {createStudentRecoveryService}=require('../identity/student-recovery-service'),{createStudentRecoveryRepository}=require('../identity/student-recovery-repository');
 const {createRecoveryService}=require('../identity/recovery-service'),{createRecoveryRepository}=require('../identity/recovery-repository');
 const {createIdentityService}=require('../identity/service'),{createIdentityRepository}=require('../identity/repository'),{runOperator}=require('../identity/operator');
 const {createMembershipService}=require('../institution/membership-service'),{createMembershipRepository}=require('../institution/membership-repository');
@@ -44,7 +46,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();
@@ -326,7 +328,35 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   const sEnv={...process.env};let studentHttp;
   try{Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});delete require.cache[require.resolve('../index')];studentHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>studentHttp.once('listening',r));const base='http://127.0.0.1:'+studentHttp.address().port;
    const login=()=>fetch(base+'/api/student/login',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({email:newStudentEmail.toUpperCase(),password:studentPassword})});const logged=await login();assert.equal(logged.status,200);const data=await logged.json();assert.equal(data.studentId,enrollment.accountId);assert.equal(data.email,undefined);const cookie=logged.headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,200);
-   await studentOp('revoke-student',{institutionId:org,accountId:enrollment.accountId});assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,401);assert.equal((await login()).status,401);assert.equal(await StudentSecurityEvent.countDocuments({accountId:enrollment.accountId,kind:'login'}),1);
+   const recovery=createStudentRecoveryService(createStudentRecoveryRepository()),scope={institutionId:org,accountId:enrollment.accountId};
+   const recoveryOp=(mode,input)=>runOperator({config:{mode,name,marker},connection:mongoose.connection,service:{issueStudentRecovery:recovery.issue,revokeStudentRecovery:recovery.revoke},input});
+   await assert.rejects(recoveryOp('issue-student-recovery',{...scope,institutionId:otherOrg}),/RECOVERY_UNAVAILABLE/);
+   await assert.rejects(recoveryOp('issue-student-recovery',{...scope,accountId:managed.accountId}),/RECOVERY_UNAVAILABLE/);
+   const revoked=await recoveryOp('issue-student-recovery',scope);
+   await assert.rejects(recoveryOp('revoke-student-recovery',{...scope,institutionId:otherOrg,requestId:revoked.requestId}),/RECOVERY_UNAVAILABLE/);
+   await recoveryOp('revoke-student-recovery',{...scope,requestId:revoked.requestId});
+   await assert.rejects(recovery.reset({email:newStudentEmail,token:revoked.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   const expired=await recoveryOp('issue-student-recovery',scope);await StudentRecovery.collection.updateOne({_id:new mongoose.Types.ObjectId(expired.requestId)},{$set:{expiresAt:new Date(0)}});
+   await assert.rejects(recovery.reset({email:newStudentEmail,token:expired.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   const request=await recoveryOp('issue-student-recovery',scope),stored=await StudentRecovery.findById(request.requestId).select('+tokenHash').lean();
+   assert.equal(stored.tokenHash,createHash('sha256').update(request.token).digest('hex'));assert.equal(stored.token,undefined);
+   const staffService=createRecoveryService(createRecoveryRepository());await assert.rejects(staffService.reset({email:newStudentEmail,token:request.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   const staffToken=await staffService.issue({accountId:managed.accountId});await assert.rejects(recovery.reset({email:newStudentEmail,token:staffToken.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);await staffService.revoke({accountId:managed.accountId,requestId:staffToken.requestId});
+   const nextPassword=randomBytes(24).toString('base64url');
+   const reset=(origin,email)=>fetch(base+'/api/v2/student-recovery/reset',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({email,token:request.token,newPassword:nextPassword})});
+   assert.equal((await reset('https://hostile.example.invalid',newStudentEmail)).status,403);
+   assert.equal((await reset(process.env.FRONTEND_URL,'wrong@example.invalid')).status,409);
+   const race=await Promise.all([reset(process.env.FRONTEND_URL,newStudentEmail),reset(process.env.FRONTEND_URL,newStudentEmail)]);assert.equal(race.filter(r=>r.status===200).length,1);assert.equal(race.filter(r=>r.status===409).length,1);
+   assert.match(race.find(r=>r.status===200).headers.get('set-cookie'),/Expires=Thu, 01 Jan 1970/);
+   assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,401);assert.equal((await login()).status,401);
+   const fresh=await fetch(base+'/api/student/login',{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({email:newStudentEmail,password:nextPassword})});assert.equal(fresh.status,200);
+   const freshCookie=fresh.headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:freshCookie}})).status,200);
+   const events=await StudentRecoveryEvent.find(scope).lean();assert.equal(events.filter(e=>e.kind==='consumed').length,1);assert(events.every(e=>e.token===undefined&&e.tokenHash===undefined&&e.password===undefined));
+   const pending=await recoveryOp('issue-student-recovery',scope);
+   await studentOp('revoke-student',scope);assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:freshCookie}})).status,401);assert.equal((await login()).status,401);
+   await assert.rejects(recovery.reset({email:newStudentEmail,token:pending.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   assert.equal(await StudentSecurityEvent.countDocuments({accountId:enrollment.accountId,kind:'login'}),2);
+
   }finally{if(studentHttp)await new Promise(r=>studentHttp.close(r));for(const k of Object.keys(process.env))if(!(k in sEnv))delete process.env[k];Object.assign(process.env,sEnv);}
   await assert.rejects(service.read(enrolledAuth,org,studentCase.id),/FORBIDDEN/);assert.equal(await Case.countDocuments({_id:studentCase.id,institutionId:org}),1);assert.equal(await ProvisionEvent.countDocuments({subjectId:enrollment.accountId}),2);
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});

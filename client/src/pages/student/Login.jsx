@@ -151,6 +151,7 @@ if (res.ok) {
             </button>
           </form>
 
+          <p style={{textAlign:'center',marginTop:16,fontSize:13}}><Link to="/recover-student">Student recovery (isolated pilot)</Link></p>
           <div style={{ textAlign: 'center', marginTop: '18px', fontSize: '13px', color: colors.lightText }}>
             <Link to="/register" style={{ color: colors.primary, fontWeight: '600', textDecoration: 'none' }}>
             No account? Sign up here

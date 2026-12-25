@@ -37,7 +37,8 @@ function App() {
         <Route path='/login' element={<Login />} />
         <Route path='/register' element={<Register />} />
         <Route path='/admin-login' element={<AdminLogin />} />
-        <Route path='/recover-staff' element={<StaffRecovery />} />
+        <Route path='/recover-staff' element={<StaffRecovery key='staff' />} />
+        <Route path='/recover-student' element={<StaffRecovery key='student' student />} />
 
         {/* ADMIN ROUTES */}
         <Route element={<ProtectedAdmin />}>
