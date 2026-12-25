@@ -5,11 +5,17 @@ const bcrypt = require("bcrypt");
 const {workflowEnabled}=require("../workflow/feature");
 const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
 const {signSession,versionFilter}=require("../middleware/auth");
+const {normalizeStaffEmail,syntheticKey,strongPassword}=require("../identity/policy");
+const {studentLoginReady}=require("../identity/student-enrollment-repository");
+const {requiresStudentMfa}=require('../identity/mfa-crypto');
+const {createStudentMfaService}=require('../identity/student-mfa-service');
+const {createStudentMfaRepository}=require('../identity/student-mfa-repository');
+const StudentSecurityEvent=require("../model/StudentSecurityEvent");
 
 // GET all students
 const getStudents = async (req, res) => {
     try {
-        const data = await Student.find().select('name course email mobile gender collageId sessionId createdAt').limit(500);
+        const data = await Student.find({loginKey:{$not:{$type:'string'}}}).select('name course email mobile gender collageId sessionId createdAt').limit(500);
         res.json({ msg: "Student fetched", data });
     } catch (err) {
         res.status(500).json({ msg: "Fetch nahi hua" });
@@ -60,11 +66,12 @@ const loginStudent = async (req, res) => {
         const { email, password } = req.body ?? {};
         if(typeof email!=="string"||typeof password!=="string"||!email||email.length>254||!password||Buffer.byteLength(password)>72)return res.status(400).json({msg:"Invalid credentials"});
 
-        const student = await Student.findOne({
-            $or: [{ email }, { mobile: email }]
-        });
+        let filter={$or:[{email},{mobile:email}]};
+        const pilot=workflowEnabled();
+        if(pilot){const key=normalizeStaffEmail(email);if(!syntheticKey(key))return res.status(401).json({msg:"Invalid credentials"});if(!await studentLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
+        const student=await Student.findOne(filter);
 
-        if (!student || student.disabled===true) {
+        if (!student || student.disabled===true || (pilot&&(student.loginKey!==filter.loginKey||student.email!==filter.loginKey||!(student.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(student.verifiedEnrollmentAt.valueOf())||student.verifiedEnrollmentAt>new Date())) || (!pilot&&(typeof student.loginKey==='string'||student.mfaEnabled===true))) {
             return res.status(401).json({ msg: "Invalid credentials" });
         }
 
@@ -74,11 +81,17 @@ const loginStudent = async (req, res) => {
         }
 
         if(typeof process.env.JWT_SECRET!=="string"||process.env.JWT_SECRET.length<32)return res.status(503).json({msg:"Authentication unavailable"});
+        if(pilot&&(requiresStudentMfa()||student.mfaEnabled===true)){
+            clearSessionCookie(res);
+            try{return res.status(202).json(await createStudentMfaService(createStudentMfaRepository()).start(student));}
+            catch{return res.status(503).json({msg:'Authentication unavailable'});}
+        }
         const token=signSession(student,"Student");
 
-        // Log save karo
+        // Pilot telemetry is privacy-minimized; legacy behavior is unchanged.
         try {
-            await UserLog.create({
+            if(pilot)await StudentSecurityEvent.create({accountId:student._id,kind:'login',at:new Date()});
+            else await UserLog.create({
                 userId: student._id,
                 userName: student.name,
                 userEmail: student.email,
@@ -95,7 +108,7 @@ const loginStudent = async (req, res) => {
             workflowEnabled:workflowEnabled(),
             studentId: student._id,
             name: student.name,
-            email: student.email
+            ...(pilot?{}:{email:student.email})
         });
 
     } catch (err) {
@@ -120,7 +133,7 @@ const updateProfile = async (req, res) => {
 const changePassword = async (req, res) => {
     try {
         const { studentId, oldPassword, newPassword } = req.body;
-        if (!studentId || typeof oldPassword!=="string"||Buffer.byteLength(oldPassword)>72||typeof newPassword!=="string"||newPassword.length<12||Buffer.byteLength(newPassword)>72) {
+        if (!studentId || typeof oldPassword!=="string"||Buffer.byteLength(oldPassword)>72||typeof newPassword!=="string"||newPassword.length<12||Buffer.byteLength(newPassword)>72||(workflowEnabled()&&!strongPassword(newPassword))) {
             return res.status(400).json({ msg: "Sab fields required hain" });
         }
         const student = await Student.findById(studentId);
@@ -131,7 +144,7 @@ const changePassword = async (req, res) => {
         if (!isMatch) {
             return res.status(400).json({ msg: "Purana password galat hai" });
         }
-        const updated=await Student.findOneAndUpdate({_id:student._id,password:student.password,...versionFilter(student)},{$set:{password:await bcrypt.hash(newPassword,10)},$inc:{sessionVersion:1}},{returnDocument:"after",runValidators:true});
+        const updated=await Student.findOneAndUpdate({_id:student._id,password:student.password,...versionFilter(student)},{$set:{password:await bcrypt.hash(newPassword,workflowEnabled()?12:10)},$inc:{sessionVersion:1}},{returnDocument:"after",runValidators:true});
         if(!updated)return res.status(409).json({msg:"Account changed; sign in again"});
         clearSessionCookie(res);
         res.json({ msg: "Password changed successfully" });
@@ -149,7 +162,8 @@ const logoutStudent = async (req, res) => {
         const userName=student.name,userEmail=student.email;
         if (userId) {
             try {
-                await UserLog.create({
+                if(workflowEnabled())await StudentSecurityEvent.create({accountId:userId,kind:'logout',at:new Date()});
+                else await UserLog.create({
                     userId,
                     userName: userName || "Student",
                     userEmail: userEmail || "",

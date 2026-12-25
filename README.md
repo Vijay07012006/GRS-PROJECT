@@ -64,7 +64,7 @@ npm ci --prefix client
 npm run dev --prefix client
 ```
 
-Open `http://127.0.0.1:5173/demo`. For the authenticated local pilot, create a **fresh synthetic replica set** and follow [the isolated workflow documentation](docs/CASE_WORKFLOW.md) and [security guidance](docs/SECURITY.md). Copy `server/.env.example` to a private local `server/.env`; use an exact loopback frontend origin, a fresh test database and a random high-entropy signing secret. Never put secrets in frontend variables or Git. The production runtime deliberately refuses pilot activation.
+Open `http://127.0.0.1:5173/demo`. For the authenticated local pilot, create a **fresh synthetic replica set** and follow [the isolated workflow documentation](docs/CASE_WORKFLOW.md) and [security guidance](docs/SECURITY.md). Copy `server/.env.example` to a private local `server/.env`; use the exact fixed loopback replica-set URI, a fresh marked synthetic database and a random high-entropy signing secret. Never put secrets in frontend variables or Git. The production runtime deliberately refuses pilot activation.
 
 ## Verification
 
@@ -82,6 +82,22 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 
 - [Case workflow & API](docs/CASE_WORKFLOW.md)
 - [Role and access model](docs/ROLE_MODEL.md)
+- [Institution administration](docs/INSTITUTION_ADMINISTRATION.md)
+- [Membership governance](docs/MEMBERSHIP_GOVERNANCE.md)
+- [Verified identity provisioning](docs/IDENTITY_PROVISIONING.md)
+- [Staff password recovery](docs/STAFF_RECOVERY.md)
+- [Staff multifactor authentication](docs/STAFF_MFA.md)
+- [Managed student enrollment](docs/STUDENT_ENROLLMENT.md)
+- [Student password recovery](docs/STUDENT_RECOVERY.md)
+- [Student multifactor authentication](docs/STUDENT_MFA.md)
+- [Identity and account-recovery release gates](docs/IDENTITY_RELEASE_GATES.md)
+- [Shared request limits and recovery runbook](docs/RELIABILITY.md)
+- [Separate fictional static release](docs/PUBLIC_DEMO_RELEASE.md)
+- [Department-linked case routing and search](docs/CASE_ROUTING_SEARCH.md)
+- [Versioned institutional SLA policy](docs/SLA_POLICY.md)
+- [Private text evidence pilot](docs/CASE_EVIDENCE.md)
+- [Responsive workspace interaction design](docs/WORKSPACE_UI.md)
+- [Role-scoped reporting](docs/REPORTING.md)
 - [Security and operator guidance](docs/SECURITY.md)
 - [Engineering checks and delivery](docs/DEVOPS.md)
 - [Release checklist](docs/SHOWCASE_READINESS.md)

@@ -5,14 +5,20 @@ const studentSchema = mongoose.Schema(
     sessionVersion:{type:Number,default:0,min:0},
     workflowFence:{type:Number,default:0,min:0},
     disabled:{type:Boolean,default:false},
+    mfaEnabled:{type:Boolean,default:false},
+    mfaCipher:{type:String,select:false,default:undefined},
+    mfaLastStep:{type:Number,min:-1,default:-1,validate:Number.isSafeInteger},
+    mfaEnabledAt:{type:Date,default:null},
     verifiedEnrollmentAt:{type:Date,default:null},
+    loginKey:{type:String,immutable:true,default:undefined},
+    departmentId:{type:mongoose.Schema.Types.ObjectId,ref:"InstitutionUnit",immutable:true,default:undefined},
     name: {
       type: String,
       required: true,
     },
     fatherName: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     email: {
       type: String,
@@ -20,7 +26,7 @@ const studentSchema = mongoose.Schema(
     },
     gender: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     password: {
       type: String,
@@ -28,15 +34,15 @@ const studentSchema = mongoose.Schema(
     },
     address: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     mobile: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     dob: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     sessionId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -44,7 +50,7 @@ const studentSchema = mongoose.Schema(
     },
     pincode: {
       type: String,
-      required: true,
+      required: function(){return typeof this.loginKey!=="string";},
     },
     course: {
       type: String,
@@ -60,6 +66,9 @@ const studentSchema = mongoose.Schema(
   },
   {
     timestamps: true,
+    autoIndex:false,
   },
 );
+studentSchema.index({loginKey:1},{unique:true,partialFilterExpression:{loginKey:{$type:"string"}}});
+studentSchema.index({collageId:1,departmentId:1,disabled:1});
 module.exports = mongoose.model("Student", studentSchema);

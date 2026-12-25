@@ -1,6 +1,6 @@
 // Pure policy for the next, institution-scoped workflow. No legacy Admin
 // account receives a new-case permission without a verified membership.
-const {deadline,slaState,validDate}=require('./sla');
+const {deadline,slaState,validDate,snapshotHours}=require('./sla');
 const roles=Object.freeze(['Student','Triage','Resolver','Supervisor','InstitutionAdmin','Auditor']);
 const id=value=>typeof value==='string'&&/^[a-f0-9]{24}$/.test(value);
 const intake=Object.freeze(['submitted','triaged','reopened']);
@@ -86,7 +86,7 @@ function planTransition(actor,row,action,input,target,clock=new Date()){
   if(!priorities.includes(input.priority))throw new PolicyError('INVALID_INPUT');
   patch.priority=input.priority;
   const started=validDate(row.slaStartedAt);
-  if(started){const old=validDate(row.dueAt),candidate=deadline(started,input.priority);patch.dueAt=old&&old<candidate?old:candidate;}
+  if(started){const old=validDate(row.dueAt),candidate=deadline(started,input.priority,snapshotHours(row));patch.dueAt=old&&old<candidate?old:candidate;}
 
  }
  if(rule.fields.includes('assigneeId')){
@@ -95,7 +95,7 @@ function planTransition(actor,row,action,input,target,clock=new Date()){
  }
  if(rule.fields.includes('note')&&action!=='submit_feedback')event.note=normalizeNote(input.note);
  if(action==='reopen'){
-  patch.assigneeId=null;patch.feedback=null;patch.escalatedAt=null;patch.slaStartedAt=timestamp;patch.dueAt=deadline(timestamp,priorities.includes(row.priority)?row.priority:'normal');
+  patch.assigneeId=null;patch.feedback=null;patch.escalatedAt=null;patch.slaStartedAt=timestamp;patch.dueAt=deadline(timestamp,priorities.includes(row.priority)?row.priority:'normal',snapshotHours(row));
  }
  // Include the visibility scope, prior state and expected revision in the same
  // atomic database update; never authorize a stale read then mutate by id alone.

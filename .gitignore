@@ -26,3 +26,5 @@ deploy.md
 *.key
 *.p12
 *.pfx
+
+client/dist-demo/

@@ -28,3 +28,34 @@ export const slaLabels={on_track:'On track',overdue:'Overdue',escalated:'Escalat
 
 // A mutation receipt is not permission to keep displaying a case after scope changes.
 export function canShowTransitionReceipt(role,receipt){return typeof receipt?.title==='string'&&(role!=='Triage'||['submitted','triaged','reopened'].includes(receipt.state));}
+
+// UI summaries only describe the currently loaded authorized response page.
+// Auditors never receive SLA, priority, assignee or narrative-derived metrics.
+export const queueTitles={Student:'My grievances',Triage:'Intake queue',Resolver:'Assigned cases',Supervisor:'Resolution oversight',Auditor:'Redacted audit register'};
+export function pageMetrics(role,items){
+ const loaded=items.length,count=states=>items.filter(x=>states.includes(x.state)).length;
+ const metric=(label,value,hint)=>({label,value,hint});
+ const total=metric('Loaded records',loaded,'Current result page only');
+ if(role==='Auditor')return [total,metric('Active records',count(['submitted','triaged','assigned','in_progress','awaiting_student','resolution_proposed','reopened']),'Redacted states only'),metric('Resolved',count(['resolved']),'Current result page'),metric('Rejected',count(['rejected']),'Current result page')];
+ if(role==='Student')return [total,metric('Your response needed',count(['awaiting_student']),'Waiting for your information'),metric('Open cases',count(['submitted','triaged','assigned','in_progress','awaiting_student','resolution_proposed','reopened']),'Current result page'),metric('Resolved',count(['resolved']),'Current result page')];
+ if(role==='Triage')return [total,metric('New / reopened',count(['submitted','reopened']),'Awaiting triage'),metric('Ready to assign',count(['triaged']),'Prioritized intake'),metric('Overdue / escalated',items.filter(x=>['overdue','escalated'].includes(x.slaState)).length,'SLA risk on this page')];
+ if(role==='Resolver')return [total,metric('Awaiting investigation',count(['assigned']),'Assigned to you'),metric('In progress',count(['in_progress','awaiting_student']),'Investigation or waiting'),metric('Pending review',count(['resolution_proposed']),'Awaiting supervisor')];
+ if(role==='Supervisor')return [total,metric('Awaiting approval',count(['resolution_proposed']),'Independent review'),metric('Overdue / escalated',items.filter(x=>['overdue','escalated'].includes(x.slaState)).length,'SLA risk on this page'),metric('Resolved',count(['resolved']),'Current result page')];
+ return [];
+}
+
+// Validate closed report data before rendering. A redacted role never displays
+// a non-redacted payload, even if the server changes unexpectedly.
+export function parseReport(value,role,days){
+ const number=n=>Number.isSafeInteger(n)&&n>=0;
+ if(!value||value.basis!=='created_in_window_current_scope'||value.days!==days||!number(value.total)||value.total>5000||!Array.isArray(value.states)||value.states.length!==Object.keys(states).length||typeof value.from!=='string'||typeof value.asOf!=='string'||!Number.isFinite(Date.parse(value.from))||Date.parse(value.asOf)-Date.parse(value.from)!==days*86400000)throw Error('Invalid report response.');
+ const seen=new Set();const counts=value.states.map(item=>{if(!item||!Object.hasOwn(states,item.state)||seen.has(item.state)||!number(item.count))throw Error('Invalid report response.');seen.add(item.state);return {state:item.state,count:item.count};});
+ if(counts.reduce((sum,x)=>sum+x.count,0)!==value.total)throw Error('Invalid report response.');
+ let sla;
+ if(role==='Auditor'){if(Object.hasOwn(value,'sla'))throw Error('Invalid redacted report response.');}
+ else if(['Student','Resolver','Triage','Supervisor'].includes(role)){
+  if(!value.sla||!['overdue','escalated','unknown'].every(k=>number(value.sla[k]))||value.sla.overdue+value.sla.escalated+value.sla.unknown>value.total)throw Error('Invalid report response.');
+  sla={overdue:value.sla.overdue,escalated:value.sla.escalated,unknown:value.sla.unknown};
+ }else throw Error('Report unavailable for this role.');
+ return {total:value.total,from:value.from,asOf:value.asOf,states:counts,...(sla?{sla}:{})};
+}

@@ -1,0 +1,11 @@
+const {PolicyError}=require('../workflow/policy');const {validHours}=require('../workflow/sla');const id=v=>typeof v==='string'&&/^[a-f0-9]{24}$/.test(v);const fail=code=>{throw new PolicyError(code);};
+const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const dto=r=>({version:r.version,hours:{low:r.hours.low,normal:r.hours.normal,high:r.hours.high,urgent:r.hours.urgent},publishedAt:r.publishedAt??null});
+function createSlaPolicyService(repo){
+ async function scoped(auth,org,write,run){if(!id(org))fail('INVALID_ID');return repo.transaction(async s=>{const a=await repo.checkActor(auth,org,s,write);if(!a.verified||a.institutionId!==org||!['InstitutionAdmin',...(!write?['Auditor']:[])].includes(a.role))fail('FORBIDDEN');return run(a,s);});}
+ async function current(auth,org){return scoped(auth,org,false,async(a,s)=>dto(await repo.current(org,s)));}
+ async function history(auth,org,q){if(!q||Object.keys(q).some(k=>!['limit','before'].includes(k)))fail('INVALID_INPUT');const limit=q.limit===undefined?20:typeof q.limit==='string'&&/^\d{1,2}$/.test(q.limit)?Number(q.limit):NaN;const before=q.before===undefined?undefined:typeof q.before==='string'&&/^\d{1,15}$/.test(q.before)?Number(q.before):NaN;if(!Number.isSafeInteger(limit)||limit<1||limit>50||(before!==undefined&&(!Number.isSafeInteger(before)||before<1)))fail('INVALID_INPUT');return scoped(auth,org,false,async(a,s)=>{const rows=await repo.history(org,limit+1,before,s);return {items:rows.slice(0,limit).map(dto),nextCursor:rows.length>limit?String(rows[limit-1].version):null};});}
+ async function publish(auth,org,body){if(!exact(body,['expectedVersion','hours'])||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<0||body.expectedVersion>=Number.MAX_SAFE_INTEGER||!validHours(body.hours))fail('INVALID_INPUT');return scoped(auth,org,true,async(a,s)=>{const current=await repo.current(org,s);if(current.version!==body.expectedVersion)fail('CONFLICT');if(Object.keys(body.hours).every(k=>body.hours[k]===current.hours[k]))fail('INVALID_INPUT');const row=await repo.append({institutionId:org,version:current.version+1,hours:{...body.hours},actorId:a.id,publishedAt:new Date()},s);return dto(row);});}
+ return {current,history,publish};
+}
+module.exports={createSlaPolicyService};

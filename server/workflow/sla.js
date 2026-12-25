@@ -1,10 +1,17 @@
 const hours=Object.freeze({low:120,normal:72,high:24,urgent:8});
 const validDate=value=>{if(!(value instanceof Date)&&typeof value!=='string')return null;const d=new Date(value);return Number.isFinite(d.valueOf())?d:null;};
 const terminal=state=>['resolved','rejected'].includes(state);
-function deadline(start,priority){
+function validHours(input){
+ const keys=['low','normal','high','urgent'];return Boolean(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===4&&keys.every(k=>Object.hasOwn(input,k)&&Number.isSafeInteger(input[k])&&input[k]>=1&&input[k]<=720)&&input.low>=input.normal&&input.normal>=input.high&&input.high>=input.urgent);
+}
+function snapshotHours(row){
+ if(row.slaPolicyVersion===undefined&&row.slaHours===undefined)return hours;
+ if(!Number.isSafeInteger(row.slaPolicyVersion)||row.slaPolicyVersion<0||!validHours(row.slaHours))throw Error('Invalid stored SLA snapshot');return row.slaHours;
+}
+function deadline(start,priority,policyHours=hours){
  const t=validDate(start);
- if(!t||!Object.hasOwn(hours,priority))throw Error('Invalid SLA policy');
- return new Date(t.valueOf()+hours[priority]*60*60*1000);
+ if(!t||!Object.hasOwn(hours,priority)||!validHours(policyHours))throw Error('Invalid SLA policy');
+ return new Date(t.valueOf()+policyHours[priority]*60*60*1000);
 }
 function slaState(row,clock=new Date()){
  const due=validDate(row.dueAt),now=validDate(clock);
@@ -32,4 +39,4 @@ function notificationPreview(event){
  const entry=event&&Object.hasOwn(descriptions,event.kind)?descriptions[event.kind]:null;
  return entry?{audience:entry[0],message:entry[1],delivery:'preview_only_not_sent'}:null;
 }
-module.exports={hours,deadline,slaState,terminal,validDate,notificationPreview};
+module.exports={hours,validHours,snapshotHours,deadline,slaState,terminal,validDate,notificationPreview};

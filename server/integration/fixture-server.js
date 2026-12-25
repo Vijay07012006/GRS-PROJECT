@@ -5,8 +5,19 @@ const mongoose=require('mongoose'),bcrypt=require('bcrypt');
 const TEST_URI='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
 const name='grs_test_ui_'+crypto.randomBytes(12).toString('hex'),marker=crypto.randomBytes(16).toString('hex');
 const port=43198;
-Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:'+port,GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',TRUST_PROXY:'0',MONGO_URI:TEST_URI});
+Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:'+port,GRS_WORKFLOW_ENABLED:'true',GRS_DISTRIBUTED_RATE_LIMIT:'true',GRS_REQUIRE_STAFF_MFA:'false',GRS_REQUIRE_STUDENT_MFA:'false',PUBLIC_REGISTRATION_ENABLED:'false',TRUST_PROXY:'0',MONGO_URI:TEST_URI});
 const Admin=require('../model/Admin'),Student=require('../model/student'),College=require('../model/collage'),Membership=require('../model/WorkflowMembership'),Case=require('../model/WorkflowCase');
+const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
+const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
+const ProvisionEvent=require('../model/IdentityProvisionEvent');
+const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
+const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
+const StudentSecurityEvent=require('../model/StudentSecurityEvent');
+const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
+const CaseEvidence=require('../model/CaseEvidence');
+const RateLimitBucket=require('../model/RateLimitBucket');
+const StudentMfaChallenge=require('../model/StudentMfaChallenge'),StudentMfaEvent=require('../model/StudentMfaEvent');
+const StudentRecovery=require('../model/StudentRecovery'),StudentRecoveryEvent=require('../model/StudentRecoveryEvent');
 const {makeService}=require('../workflow/service'),{createRepository}=require('../workflow/repository');
 let server,owned=false,stopping=false;
 async function clean(){
@@ -22,19 +33,22 @@ async function main(){
  const hello=await mongoose.connection.db.admin().command({hello:1});
  if(hello.setName!=='grsrs'||mongoose.connection.name!==name||(await mongoose.connection.db.listCollections().toArray()).length)throw Error('Unexpected test database');
  await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
- for(const model of [Admin,Student,College,Membership,Case]){await model.createCollection();await model.createIndexes();}
+ for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent,RateLimitBucket]){await model.createCollection();await model.createIndexes();}
  const college=await College.create({name:'Fictional North Campus',code:'DEMO-NORTH'}),institutionId=String(college._id);
  // A temporary synthetic-only passphrase is supplied by the test runner,
  // never returned, stored in source, printed or used by production.
  const pass=process.env.GRS_FIXTURE_PASSWORD;
  if(typeof pass!=='string'||pass.length<16||Buffer.byteLength(pass)>72)throw Error('Synthetic fixture credential missing');
  const hash=await bcrypt.hash(pass,10);
- const student=await Student.create({name:'Fictional Student',fatherName:'Fictional Parent',email:'fixture-student@example.invalid',gender:'unspecified',password:hash,address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000',collageId:college._id,verifiedEnrollmentAt:new Date()});
+ const campus=await Unit.create({institutionId:college._id,kind:'campus',code:'BASE-CAMPUS',name:'Fictional base campus'}),department=await Unit.create({institutionId:college._id,kind:'department',code:'BASE-DEPT',name:'Fictional student department',parentCampusId:campus._id});
+ const student=await Student.create({name:'Fictional Student',email:'fixture-student@example.invalid',loginKey:'fixture-student@example.invalid',password:hash,collageId:college._id,departmentId:department._id,verifiedEnrollmentAt:new Date()});
  const staff={};
  for(const [label,role] of [['triage','Triage'],['resolver','Resolver'],['supervisor','Supervisor'],['institution-admin','InstitutionAdmin'],['auditor','Auditor']]){
-  const account=await Admin.create({email:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);
+  const account=await Admin.create({email:'fixture-'+label+'@example.invalid',loginKey:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);
   await Membership.create({institutionId:college._id,adminId:account._id,role,active:true,verifiedAt:new Date()});
  }
+ await Owner.create({institutionId:college._id,adminId:staff['institution-admin'],active:true,verifiedAt:new Date()});
+ await Admin.create({email:'fixture-unassigned-staff@example.invalid',loginKey:'fixture-unassigned-staff@example.invalid',password:hash});
  const service=makeService(createRepository()),auth=(id,role)=>({id,role,sessionVersion:0});
  const studentAuth=auth(String(student._id),'Student'),triageAuth=auth(staff.triage,'Admin'),resolverAuth=auth(staff.resolver,'Admin');
  await service.create(studentAuth,institutionId,{title:'Study area Wi-Fi connection',description:'Fictional case for browser verification only.',category:'technology'});

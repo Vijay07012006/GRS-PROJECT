@@ -3,6 +3,10 @@ const bcrypt = require("bcrypt");
 const {workflowEnabled}=require("../workflow/feature");
 const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
 const {signSession,versionFilter}=require("../middleware/auth");
+const {normalizeStaffEmail,syntheticKey}=require("../identity/policy");
+const {staffLoginReady}=require("../identity/repository");
+const {requiresMfa}=require("../identity/mfa-crypto");
+const {createMfaService}=require("../identity/mfa-service"),{createMfaRepository}=require("../identity/mfa-repository");
 
 // ==========================
 // Login Admin
@@ -13,9 +17,11 @@ exports.loginAdmin = async (req, res) => {
     if(typeof email !== "string" || typeof password !== "string" || !email || !password || email.length > 254 || Buffer.byteLength(password) > 72) return res.status(400).json({msg:"Invalid credentials"});
     if(typeof process.env.JWT_SECRET !== "string" || process.env.JWT_SECRET.length < 32) return res.status(503).json({msg:"Authentication unavailable"});
 
-    const admin = await Admin.findOne({ email });
+    let filter={email};
+    if(workflowEnabled()){const key=normalizeStaffEmail(email);if(!syntheticKey(key))return res.status(401).json({msg:"Invalid credentials"});if(!await staffLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
+    const admin = await Admin.findOne(filter);
 
-    if (!admin || admin.disabled===true) {
+    if (!admin || admin.disabled===true || (workflowEnabled()&&(admin.loginKey!==filter.loginKey||admin.email!==filter.loginKey))||(!workflowEnabled()&&(typeof admin.loginKey==='string'||admin.mfaEnabled===true))) {
       return res.status(401).json({
         msg: "Invalid credentials",
       });
@@ -29,6 +35,10 @@ exports.loginAdmin = async (req, res) => {
       });
     }
 
+    if(workflowEnabled()&&(requiresMfa()||admin.mfaEnabled===true)){
+      clearSessionCookie(res);
+      try{const challenge=await createMfaService(createMfaRepository()).start(admin);return res.status(202).json(challenge);}catch{return res.status(503).json({msg:"Authentication unavailable"});}
+    }
     const token=signSession(admin,"Admin");
 
     setSessionCookie(res,token,"Admin");

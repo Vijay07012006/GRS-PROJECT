@@ -1,3 +1,5 @@
+const {mfaKey,studentMfaKey}=require('../identity/mfa-crypto');
+const {pilotDatabaseConfig}=require('../identity/operator');
 function readRuntime(env=process.env){
   const {MONGO_URI,JWT_SECRET,FRONTEND_URL,NODE_ENV,TRUST_PROXY,PUBLIC_REGISTRATION_ENABLED}=env;
   if(typeof MONGO_URI!=='string'||!/^mongodb(?:\+srv)?:\/\//.test(MONGO_URI))throw Error('Invalid database configuration');
@@ -11,6 +13,15 @@ function readRuntime(env=process.env){
   if(PUBLIC_REGISTRATION_ENABLED!==undefined&&!['false','true'].includes(PUBLIC_REGISTRATION_ENABLED))throw Error('Invalid enrollment configuration');
   if(env.GRS_WORKFLOW_ENABLED!==undefined&&!['false','true'].includes(env.GRS_WORKFLOW_ENABLED))throw Error('Invalid workflow configuration');
   if(env.GRS_WORKFLOW_ENABLED==='true'&&(!['development','test'].includes(NODE_ENV)||PUBLIC_REGISTRATION_ENABLED==='true'))throw Error('Workflow pilot is isolated and must not be used in production');
+  if(env.GRS_REQUIRE_STAFF_MFA!==undefined&&!['true','false'].includes(env.GRS_REQUIRE_STAFF_MFA))throw Error('Invalid MFA configuration');
+  if(env.GRS_REQUIRE_STAFF_MFA==='true'&&(env.GRS_WORKFLOW_ENABLED!=='true'||!mfaKey(env)))throw Error('Isolated staff MFA requires protected configuration');
+  if(env.GRS_MFA_ENCRYPTION_KEY!==undefined&&!mfaKey(env))throw Error('Invalid MFA encryption configuration');
+  if(env.GRS_REQUIRE_STUDENT_MFA!==undefined&&!['true','false'].includes(env.GRS_REQUIRE_STUDENT_MFA))throw Error('Invalid student MFA configuration');
+  if(env.GRS_REQUIRE_STUDENT_MFA==='true'&&(env.GRS_WORKFLOW_ENABLED!=='true'||!studentMfaKey(env)))throw Error('Isolated student MFA requires protected configuration');
+  if(env.GRS_STUDENT_MFA_ENCRYPTION_KEY!==undefined&&!studentMfaKey(env))throw Error('Invalid student MFA encryption configuration');
+  if(env.GRS_DISTRIBUTED_RATE_LIMIT!==undefined&&!['true','false'].includes(env.GRS_DISTRIBUTED_RATE_LIMIT))throw Error('Invalid shared rate limit configuration');
+  if(env.GRS_DISTRIBUTED_RATE_LIMIT==='true'&&env.GRS_WORKFLOW_ENABLED!=='true')throw Error('Shared rate limit is isolated only');
+  if(env.GRS_WORKFLOW_ENABLED==='true'){pilotDatabaseConfig(env);if(env.GRS_DISTRIBUTED_RATE_LIMIT!=='true')throw Error('Isolated protected startup requires shared rate limiting');}
   const port=env.PORT===undefined?5000:Number(env.PORT);
   if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid listener configuration');
   return Object.freeze({port,frontendOrigin:frontend.origin});

@@ -6,6 +6,7 @@ const {workflowEnabled}=require('./workflow/feature');
 const cors = require('cors');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
+const {MongoRateLimitStore}=require('./middleware/mongoRateLimitStore');
 const mongoose=require('mongoose');
 const dotenv = require('dotenv');
 const adminRoutes = require('./routes/adminRoute');
@@ -35,9 +36,11 @@ app.use('/api',(req,res,next)=>{
 app.use(express.json({limit:'64kb'}));
 app.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 if(process.env.TRUST_PROXY==='1')app.set('trust proxy',1);
-const authLimit=rateLimit({windowMs:15*60*1000,limit:8,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}});
-for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password'])app.use(path,authLimit);
-app.use('/api',rateLimit({windowMs:60*1000,limit:180,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}}));
+const sharedLimit=workflowEnabled()&&process.env.GRS_DISTRIBUTED_RATE_LIMIT==='true';
+const rateOptions=(scope,windowMs,limit)=>({windowMs,limit,standardHeaders:true,legacyHeaders:false,passOnStoreError:false,message:{msg:'Too many requests; try again later'},...(sharedLimit?{store:new MongoRateLimitStore({scope,secret:process.env.JWT_SECRET})}:{})});
+const authLimit=rateLimit(rateOptions('auth',15*60*1000,8));
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm'])app.use(path,authLimit);
+app.use('/api',rateLimit(rateOptions('api',60*1000,180)));
 
 
 // ✅ CORS - pehle rakho
@@ -68,7 +71,34 @@ if(workflowEnabled()){
   const {createWorkflowRouter}=require('./routes/workflowRoute');
   const {makeService}=require('./workflow/service');
   const {createRepository}=require('./workflow/repository');
-  app.use('/api/v2',createWorkflowRouter(makeService(createRepository())));
+  const repository=createRepository();
+  const {createInstitutionRouter}=require('./routes/institutionRoute');
+  const {createInstitutionService}=require('./institution/service');
+  const {createInstitutionRepository}=require('./institution/repository');
+  app.use('/api/v2',createInstitutionRouter(createInstitutionService(createInstitutionRepository(repository))));
+  const {createSlaPolicyRouter}=require('./routes/slaPolicyRoute');
+  const {createSlaPolicyService}=require('./institution/sla-policy-service');
+  const {createSlaPolicyRepository}=require('./institution/sla-policy-repository');
+  app.use('/api/v2',createSlaPolicyRouter(createSlaPolicyService(createSlaPolicyRepository(repository))));
+  const {createMembershipRouter}=require('./routes/membershipRoute');
+  const {createMembershipService}=require('./institution/membership-service');
+  const {createMembershipRepository}=require('./institution/membership-repository');
+  app.use('/api/v2',createMembershipRouter(createMembershipService(createMembershipRepository(repository))));
+  const {createRecoveryRouter}=require('./routes/recoveryRoute');
+  const {createRecoveryService}=require('./identity/recovery-service');
+  const {createRecoveryRepository}=require('./identity/recovery-repository');
+  app.use('/api/v2',createRecoveryRouter(createRecoveryService(createRecoveryRepository(repository))));
+  const {createStudentRecoveryService}=require('./identity/student-recovery-service');
+  const {createStudentRecoveryRepository}=require('./identity/student-recovery-repository');
+  app.use('/api/v2',createRecoveryRouter(createStudentRecoveryService(createStudentRecoveryRepository(repository)),{student:true}));
+  const {createMfaRouter}=require('./routes/mfaRoute');
+  const {createMfaService}=require('./identity/mfa-service');
+  const {createMfaRepository}=require('./identity/mfa-repository');
+  app.use('/api/v2',createMfaRouter(createMfaService(createMfaRepository(repository))));
+  const {createStudentMfaService}=require('./identity/student-mfa-service');
+  const {createStudentMfaRepository}=require('./identity/student-mfa-repository');
+  app.use('/api/v2',createMfaRouter(createStudentMfaService(createStudentMfaRepository(repository)),{student:true}));
+  app.use('/api/v2',createWorkflowRouter(makeService(repository)));
   // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
   app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
   app.use('/api/student',(req,res,next)=>{
@@ -96,13 +126,14 @@ if(fs.existsSync(path.join(dist,'index.html'))){
   app.use(express.static(dist,{index:false,fallthrough:true,dotfiles:'ignore',redirect:false,setHeaders:(res,file)=>{
     if(file.includes(path.sep+'assets'+path.sep))res.set('Cache-Control','public, max-age=31536000, immutable');
   }}));
-  app.get(['/', '/login','/register','/admin-login','/admin-dashboard','/admin-logout','/student','/student/dashboard','/student/logout','/workflow','/demo'],(_req,res)=>res.sendFile(path.join(dist,'index.html')));
+  app.get(['/', '/login','/register','/admin-login','/admin-dashboard','/admin-logout','/student','/student/dashboard','/student/logout','/workflow','/demo','/accept-invitation','/recover-staff','/recover-student'],(_req,res)=>res.sendFile(path.join(dist,'index.html')));
 }
 app.use((req, res) => {
   res.status(404).json({ success: false, message: "Route not found" });
 });
 
 app.use((err, req, res, next) => {
+  if(err?.code==='GRS_RATE_LIMIT_UNAVAILABLE')return res.status(503).json({success:false,message:"Request protection unavailable"});
   console.error("API request failed");
   const status=err?.status===413?413:err?.status===400?400:500;
   res.status(status).json({success:false,message:status===500?"Internal Server Error":"Invalid request"});
