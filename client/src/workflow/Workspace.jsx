@@ -3,7 +3,8 @@ import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {availableActions,categories,caseRef,dateLabel,dateTimeLabel,labelState,roleDescriptions,roleLabels,pageMetrics,queueTitles,slaLabels} from './presentation';
 import './workflow.css';
-const ReportingPanel=lazy(()=>import('./ReportingPanel'));
+const standaloneDemo=import.meta.env.MODE==='grs-static-demo';
+const ReportingPanel=standaloneDemo?null:lazy(()=>import('./ReportingPanel'));
 
 function StateBadge({state}){return <span className={'grs-state '+(state==='resolved'?'is-success':state==='rejected'?'is-danger':state==='awaiting_student'?'is-warning':'')}>{labelState(state)}</span>;}
 function NewCase({onCreate,busy,departmentContext}){
@@ -34,7 +35,7 @@ function TransitionForm({detail,role,resolvers,onTransition,busy}){
 function Timeline({events,audit}){
  return <ol className="grs-timeline" aria-label="Case events, newest first">{[...(events||[])].reverse().map((e,i)=><li key={e.revision??i}><span className="grs-timeline-dot"/><div><strong>{String(e.kind).replaceAll('_',' ')}</strong><p>{roleLabels[e.actorRole]||'Authorized actor'} · {dateLabel(e.at)} · revision {e.revision}</p>{!audit&&e.note&&<p className="grs-note">{e.note}</p>}</div></li>)}</ol>;
 }
-export default function Workspace({demo=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onPrevious,pageNumber=1,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset,adminPanel,serverFilters,departments=[],departmentContext,departmentCursor,onMoreDepartments,onApplyFilters,onEvidenceUpload}){
+export default function Workspace({demo=false,publicOnly=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onPrevious,pageNumber=1,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset,adminPanel,serverFilters,departments=[],departmentContext,departmentCursor,onMoreDepartments,onApplyFilters,onEvidenceUpload}){
  const [reportOpen,setReportOpen]=useState(false);
  const [search,setSearch]=useState(''),[status,setStatus]=useState('all'),[creating,setCreating]=useState(false),[priority,setPriority]=useState(''),[department,setDepartment]=useState('');
  const legalRole=Object.hasOwn(roleLabels,role)?role:null;
@@ -43,7 +44,7 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
  const metrics=pageMetrics(role,filtered),detailHeading=useRef(null),registerHeading=useRef(null),selectedByUser=useRef(false);
  useEffect(()=>{if(detail?.id&&selectedByUser.current){selectedByUser.current=false;detailHeading.current?.focus();detailHeading.current?.scrollIntoView({block:'nearest'});}},[detail?.id]);
  const openCase=id=>{selectedByUser.current=true;if(detail?.id===id){selectedByUser.current=false;detailHeading.current?.focus();detailHeading.current?.scrollIntoView({block:'nearest'});}else onSelect(id);};
- return <main className="grs-workspace"><a className="grs-skip" href="#grs-queue">Skip to case workspace</a>
+ return <main className="grs-workspace"><a className="grs-skip" href="#grs-queue" onClick={e=>{e.preventDefault();const target=document.getElementById('grs-queue');target?.focus();target?.scrollIntoView({block:'start'});}}>Skip to case workspace</a>
   <aside className="grs-sidebar">
    <Link to="/" className="grs-brand"><span className="grs-mark">G</span><span>GRS <small>Case operations</small></span></Link>
    <p className="grs-sidebar-caption">WORKSPACE</p>
@@ -54,7 +55,7 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
     </select></label>
    <div className="grs-nav-active"><span className="grs-nav-icon">▦</span>{audit?'Audit review':role==='InstitutionAdmin'?'Institution settings':'Case overview'}</div>
    <div className="grs-side-info"><span className="grs-side-dot"/><div><strong>{demo?'Fictional sandbox':'Authenticated pilot'}</strong><p>{demo?'No server or live records':'Membership checked by server'}</p></div></div>
-   <div className="grs-side-bottom"><Link to={demo?'/workflow':'/demo'}>{demo?'Open protected pilot ↗':'Explore public demo ↗'}</Link>{!demo&&identity?.role==='Admin'&&<Link to="/accept-invitation">Accept invitation ↗</Link>}{demo?<button onClick={onDemoReset}>Reset fictional data</button>:<button onClick={onSignOut} disabled={busy}>Sign out</button>}</div>
+   <div className="grs-side-bottom">{!publicOnly&&<Link to={demo?'/workflow':'/demo'}>{demo?'Open protected pilot ↗':'Explore public demo ↗'}</Link>}{!demo&&identity?.role==='Admin'&&<Link to="/accept-invitation">Accept invitation ↗</Link>}{demo?<button onClick={onDemoReset}>Reset fictional data</button>:<button onClick={onSignOut} disabled={busy}>Sign out</button>}</div>
   </aside>
   <section className="grs-main">
    <header className="grs-top"><div><p className="grs-eyebrow">{demo?'INTERACTIVE PORTFOLIO DEMO':'INSTITUTION OPERATIONS'}</p><h1 id="grs-queue" tabIndex={-1}>{audit?'Audit & accountability':role==='InstitutionAdmin'?'Institution settings':'Grievance operations'}</h1><p>{legalRole?roleLabels[role]:'No verified role'}{legalRole?' · '+roleDescriptions[role]:''}</p></div><span className="grs-top-badge">{demo?'SYNTHETIC DATA':'PRIVATE PILOT'}</span></header>
@@ -63,8 +64,8 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
    {error&&<div role="alert" className="grs-error"><strong>Request not confirmed</strong><p>{error}</p><button onClick={onRefresh} disabled={busy}>Refresh / retry</button></div>}
    {!legalRole?<section className="grs-empty"><h2>{loading?'Verifying workspace membership':'No verified membership'}</h2><p>{loading?'Checking authorized institutions…':'Ask an authorized institution administrator to verify enrollment or membership. No case data is available.'}</p></section>:role==='InstitutionAdmin'?(adminPanel||<section className="grs-empty"><p className="grs-eyebrow">LEAST PRIVILEGE</p><h2>Institution settings</h2><p>Institution administrators have no default access to grievance text. Membership provisioning and administrative configuration are controlled separately; no self-grant or unrestricted export is exposed.</p></section>):<>
     {metrics.length>0&&<section aria-label="Current result page summaries" className="grs-summary-section"><div className="grs-summary-label"><strong>Queue overview</strong><span>Current result page · not institution-wide totals</span></div><div className="grs-metrics">{metrics.map(({label,value,hint})=><div className="grs-metric" key={label}><span>{label}</span><strong>{loading||error?'—':value}</strong><small>{hint}</small></div>)}</div></section>}
-    {!demo&&<div className="grs-report-toggle"><button className="grs-secondary" aria-expanded={reportOpen} onClick={()=>setReportOpen(x=>!x)} disabled={loading||busy||Boolean(error)}>{reportOpen?'Hide scoped report':'View scoped report'}</button><span>Server totals across the selected filing window, not just the current page.</span></div>}
-    {!demo&&reportOpen&&!loading&&!busy&&!error&&<Suspense fallback={<p role="status" className="grs-placeholder">Loading report panel…</p>}><ReportingPanel key={scope+':'+role} scope={scope} role={role}/></Suspense>}
+    {!standaloneDemo&&!demo&&<div className="grs-report-toggle"><button className="grs-secondary" aria-expanded={reportOpen} onClick={()=>setReportOpen(x=>!x)} disabled={loading||busy||Boolean(error)}>{reportOpen?'Hide scoped report':'View scoped report'}</button><span>Server totals across the selected filing window, not just the current page.</span></div>}
+    {!standaloneDemo&&!demo&&reportOpen&&!loading&&!busy&&!error&&<Suspense fallback={<p role="status" className="grs-placeholder">Loading report panel…</p>}><ReportingPanel key={scope+':'+role} scope={scope} role={role}/></Suspense>}
     <div className="grs-section-header"><div><h2 ref={registerHeading} tabIndex={-1}>{queueTitles[role]||'Case register'}</h2><p>{audit?'No names, case narratives, or assignee IDs.':'Browse cases within your verified scope.'}</p></div><div className="grs-buttons"><button className="grs-secondary" onClick={onRefresh} disabled={busy||loading}>Refresh</button>{role==='Student'&&<button className="grs-primary" onClick={()=>setCreating(!creating)} disabled={busy}>{creating?'Close form':'+ New grievance'}</button>}</div></div>
     {creating&&role==='Student'&&<section className="grs-card grs-create"><NewCase onCreate={async body=>{const ok=await onCreate(body);if(ok)setCreating(false);return ok;}} busy={busy} departmentContext={departmentContext}/></section>}
     <div className="grs-content">
@@ -79,7 +80,7 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
       {!audit&&detail.feedback&&<div className="grs-muted-box"><strong>Case feedback: {detail.feedback.rating}/5</strong>{detail.feedback.note&&<p>{detail.feedback.note}</p>}</div>}
       {!audit&&detail.notificationPreview&&<div className="grs-preview"><small>NOTIFICATION PREVIEW · NOT SENT</small><strong>{detail.notificationPreview.audience}</strong><p>{detail.notificationPreview.message}</p></div>}
 
-      {!audit&&!demo&&onEvidenceUpload&&<EvidencePanel key={scope+':'+detail.id+':'+detail.revision+':'+role} scope={scope} detail={detail} role={role} busy={busy} onUpload={onEvidenceUpload}/>}
+      {!standaloneDemo&&!audit&&!demo&&onEvidenceUpload&&<EvidencePanel key={scope+':'+detail.id+':'+detail.revision+':'+role} scope={scope} detail={detail} role={role} busy={busy} onUpload={onEvidenceUpload}/>}
       {!audit&&<TransitionForm key={detail.id+':'+detail.revision+':'+role} detail={detail} role={role} resolvers={resolvers} onTransition={onTransition} busy={busy}/>}
       <h3>{audit?'Redacted event history':'Case timeline'}</h3><Timeline events={detail.events} audit={audit}/></>:<div className="grs-blank"><span className="grs-blank-icon">◎</span><h3>Select a case</h3><p>Open a record to view case details, permitted actions and its event history.</p></div>}
      </section>
