@@ -11,5 +11,6 @@ function normalizeStaffEmail(value){
 const strongPassword=v=>typeof v==='string'&&v.length>=16&&Buffer.byteLength(v,'utf8')<=72&&!/^\s+$/.test(v)&&!/\u0000/.test(v);
 const safeName=v=>typeof v==='string'&&v.trim().length>0&&v.length<=100&&!/[\u0000-\u001f\u007f]/u.test(v);
 const code=v=>typeof v==='string'&&/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(v);
-const managedFilter={loginKey:{$type:'string'}};
-module.exports={fail,id,exact,normalizeStaffEmail,strongPassword,safeName,code,managedFilter};
+const syntheticKey=k=>typeof k==='string'&&normalizeStaffEmail(k)===k&&k.endsWith('.invalid');
+const managedFilter={loginKey:{$type:'string',$regex:/\.invalid$/}};
+module.exports={fail,id,exact,normalizeStaffEmail,strongPassword,safeName,code,syntheticKey,managedFilter};

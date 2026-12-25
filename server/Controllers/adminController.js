@@ -3,7 +3,7 @@ const bcrypt = require("bcrypt");
 const {workflowEnabled}=require("../workflow/feature");
 const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
 const {signSession,versionFilter}=require("../middleware/auth");
-const {normalizeStaffEmail}=require("../identity/policy");
+const {normalizeStaffEmail,syntheticKey}=require("../identity/policy");
 const {staffLoginReady}=require("../identity/repository");
 const {requiresMfa}=require("../identity/mfa-crypto");
 const {createMfaService}=require("../identity/mfa-service"),{createMfaRepository}=require("../identity/mfa-repository");
@@ -18,7 +18,7 @@ exports.loginAdmin = async (req, res) => {
     if(typeof process.env.JWT_SECRET !== "string" || process.env.JWT_SECRET.length < 32) return res.status(503).json({msg:"Authentication unavailable"});
 
     let filter={email};
-    if(workflowEnabled()){const key=normalizeStaffEmail(email);if(!key)return res.status(401).json({msg:"Invalid credentials"});if(!await staffLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
+    if(workflowEnabled()){const key=normalizeStaffEmail(email);if(!syntheticKey(key))return res.status(401).json({msg:"Invalid credentials"});if(!await staffLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
     const admin = await Admin.findOne(filter);
 
     if (!admin || admin.disabled===true || (workflowEnabled()&&(admin.loginKey!==filter.loginKey||admin.email!==filter.loginKey))||(!workflowEnabled()&&(typeof admin.loginKey==='string'||admin.mfaEnabled===true))) {

@@ -10,6 +10,10 @@ function parseOperator(env,args){
  // Ignore any project URI entirely. Only the hardcoded fixture replica-set target is usable.
  return {mode:args[0],name:env.GRS_OPERATOR_DB,marker:env.GRS_OPERATOR_MARKER};
 }
+function pilotDatabaseConfig(env){
+ if(!['development','test'].includes(env.NODE_ENV)||env.GRS_WORKFLOW_ENABLED!=='true'||env.PUBLIC_REGISTRATION_ENABLED==='true'||env.MONGO_URI!==URI||!validDatabase(env.GRS_OPERATOR_DB)||!validMarker(env.GRS_OPERATOR_MARKER)||env.TRUST_PROXY==='1')throw Error('Isolated pilot database configuration refused');
+ return {name:env.GRS_OPERATOR_DB,marker:env.GRS_OPERATOR_MARKER};
+}
 async function assertTarget(connection,config){
  if(!validDatabase(config.name)||!validMarker(config.marker)||connection.name!==config.name||connection.host!=='127.0.0.1'||connection.port!==27029)throw Error('Operator target refused');
  const hello=await connection.db.admin().command({hello:1});if(hello.setName!=='grsrs'||hello.isWritablePrimary!==true)throw Error('Operator target refused');
@@ -20,4 +24,4 @@ async function runOperator({config,connection,service,input}){
  if(['provision-staff','provision-student'].includes(config.mode)&&!normalizeStaffEmail(input?.email)?.endsWith('.invalid'))throw Error('Only synthetic email domains allowed');
  return config.mode==='create-institution'?service.createInstitution(input):config.mode==='provision-staff'?service.provisionStaff(input):config.mode==='bootstrap-owner'?service.bootstrapOwner(input):config.mode==='issue-recovery'?service.issueRecovery(input):config.mode==='revoke-recovery'?service.revokeRecovery(input):config.mode==='provision-student'?service.provisionStudent(input):config.mode==='revoke-student'?service.revokeStudent(input):config.mode==='issue-student-recovery'?service.issueStudentRecovery(input):service.revokeStudentRecovery(input);
 }
-module.exports={URI,parseOperator,assertTarget,runOperator};
+module.exports={URI,parseOperator,pilotDatabaseConfig,assertTarget,runOperator};

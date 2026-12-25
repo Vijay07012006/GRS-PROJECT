@@ -5,7 +5,7 @@ const bcrypt = require("bcrypt");
 const {workflowEnabled}=require("../workflow/feature");
 const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
 const {signSession,versionFilter}=require("../middleware/auth");
-const {normalizeStaffEmail,strongPassword}=require("../identity/policy");
+const {normalizeStaffEmail,syntheticKey,strongPassword}=require("../identity/policy");
 const {studentLoginReady}=require("../identity/student-enrollment-repository");
 const {requiresStudentMfa}=require('../identity/mfa-crypto');
 const {createStudentMfaService}=require('../identity/student-mfa-service');
@@ -68,7 +68,7 @@ const loginStudent = async (req, res) => {
 
         let filter={$or:[{email},{mobile:email}]};
         const pilot=workflowEnabled();
-        if(pilot){const key=normalizeStaffEmail(email);if(!key)return res.status(401).json({msg:"Invalid credentials"});if(!await studentLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
+        if(pilot){const key=normalizeStaffEmail(email);if(!syntheticKey(key))return res.status(401).json({msg:"Invalid credentials"});if(!await studentLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
         const student=await Student.findOne(filter);
 
         if (!student || student.disabled===true || (pilot&&(student.loginKey!==filter.loginKey||student.email!==filter.loginKey||!(student.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(student.verifiedEnrollmentAt.valueOf())||student.verifiedEnrollmentAt>new Date())) || (!pilot&&(typeof student.loginKey==='string'||student.mfaEnabled===true))) {

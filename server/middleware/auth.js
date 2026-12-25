@@ -2,7 +2,7 @@ const jwt=require("jsonwebtoken");
 const {rolesFor}=require("./permissions");
 const {readSessionCookie,clearSessionCookie}=require("./sessionCookie");
 const {workflowEnabled}=require("../workflow/feature");
-const {normalizeStaffEmail}=require("../identity/policy");
+const {syntheticKey}=require("../identity/policy");
 const {requiresMfa,mfaKey,requiresStudentMfa,studentMfaKey}=require("../identity/mfa-crypto");
 const issuer="grs-api", audience="grs-web";
 const Admin=require("../model/Admin"),Student=require("../model/student");
@@ -29,7 +29,7 @@ function requireRole(...roles){
    if(!user||user.disabled===true||versionOf(user)!==claims.sessionVersion){clearSessionCookie(res);return res.status(401).json({msg:"Sign in again"});}
    if(claims.role==='Student'){
     const managed=typeof user.loginKey==='string';
-    if((workflowEnabled()&&(!managed||normalizeStaffEmail(user.loginKey)!==user.loginKey||user.email!==user.loginKey||!(user.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(user.verifiedEnrollmentAt.valueOf())||user.verifiedEnrollmentAt>new Date()))||(!workflowEnabled()&&(managed||user.mfaEnabled===true))){clearSessionCookie(res);return res.status(403).json({msg:'Forbidden'});}
+    if((workflowEnabled()&&(!managed||!syntheticKey(user.loginKey)||user.email!==user.loginKey||!(user.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(user.verifiedEnrollmentAt.valueOf())||user.verifiedEnrollmentAt>new Date()))||(!workflowEnabled()&&(managed||user.mfaEnabled===true))){clearSessionCookie(res);return res.status(403).json({msg:'Forbidden'});}
     if(workflowEnabled()&&(requiresStudentMfa()||user.mfaEnabled===true)){
      if(!studentMfaKey()){clearSessionCookie(res);return res.status(503).json({msg:'Authentication unavailable'});}
      if(user.mfaEnabled!==true||claims.mfaVerified!==true){clearSessionCookie(res);return res.status(401).json({msg:'Multifactor sign-in required'});}
@@ -38,7 +38,7 @@ function requireRole(...roles){
    if(claims.role==='Admin'){
     const managed=typeof user.loginKey==='string';
     // Managed pilot staff must never inherit legacy broad Admin privileges.
-    if((workflowEnabled()&&(!managed||normalizeStaffEmail(user.loginKey)!==user.loginKey||user.email!==user.loginKey))||(!workflowEnabled()&&(managed||user.mfaEnabled===true))){clearSessionCookie(res);return res.status(403).json({msg:'Forbidden'});}
+    if((workflowEnabled()&&(!managed||!syntheticKey(user.loginKey)||user.email!==user.loginKey))||(!workflowEnabled()&&(managed||user.mfaEnabled===true))){clearSessionCookie(res);return res.status(403).json({msg:'Forbidden'});}
     if(workflowEnabled()&&(requiresMfa()||user.mfaEnabled===true)){
      if(!mfaKey()){clearSessionCookie(res);return res.status(503).json({msg:'Authentication unavailable'});}
      if(user.mfaEnabled!==true||claims.mfaVerified!==true){clearSessionCookie(res);return res.status(401).json({msg:'Multifactor sign-in required'});}

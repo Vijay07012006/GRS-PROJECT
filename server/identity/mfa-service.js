@@ -1,4 +1,4 @@
-const {randomBytes,createHash}=require('node:crypto');const {id,exact,fail,normalizeStaffEmail}=require('./policy');const {mfaKey,requiresMfa,encodeBase32,matchedStep,encryptSecret,decryptSecret}=require('./mfa-crypto');
+const {randomBytes,createHash}=require('node:crypto');const {id,exact,fail,syntheticKey}=require('./policy');const {mfaKey,requiresMfa,encodeBase32,matchedStep,encryptSecret,decryptSecret}=require('./mfa-crypto');
 const versionOK=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
 const challengeOK=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v);const digest=v=>createHash('sha256').update(v,'utf8').digest('hex');
 const MAX_ATTEMPTS=5;
@@ -7,7 +7,7 @@ function createMfaService(repo,{clock=()=>new Date(),keyProvider=()=>mfaKey(),re
  async function start(verified){
   // Internal call only, after successful password comparison. Recheck exact
   // credential hash/version transactionally to defeat concurrent password reset.
-  const accountId=String(verified?._id??'');if(!id(accountId)||!versionOK(verified?.sessionVersion)||typeof verified.password!=='string'||typeof verified.loginKey!=='string'||normalizeStaffEmail(verified.loginKey)!==verified.loginKey)fail('MFA_UNAVAILABLE');
+  const accountId=String(verified?._id??'');if(!id(accountId)||!versionOK(verified?.sessionVersion)||typeof verified.password!=='string'||typeof verified.loginKey!=='string'||!syntheticKey(verified.loginKey))fail('MFA_UNAVAILABLE');
   const material=key(),token=randomBytes(32).toString('base64url'),tokenHash=digest(token);
   return repo.transaction(async s=>{await repo.assertReady();const at=clock(),account=await repo.startAccount(accountId,verified.loginKey,verified.sessionVersion,verified.password,s);if(!account||account.disabled||account.email!==account.loginKey)fail('MFA_UNAVAILABLE');
    const enroll=account.mfaEnabled!==true;

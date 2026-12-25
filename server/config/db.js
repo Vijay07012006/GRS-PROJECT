@@ -1,8 +1,15 @@
 const mongoose=require('mongoose');
+const {workflowEnabled}=require('../workflow/feature');
+const {pilotDatabaseConfig,assertTarget}=require('../identity/operator');
 async function connectDB(){
  const uri=process.env.MONGO_URI;
  if(typeof uri!=='string'||!/^mongodb(?:\+srv)?:\/\//.test(uri))throw Error('Database configuration unavailable');
- await mongoose.connect(uri,{serverSelectionTimeoutMS:5000});
+ if(workflowEnabled()){
+  const config=pilotDatabaseConfig(process.env);
+  // Bind to marked disposable database, never default DB or provider URI.
+  try{await mongoose.connect(uri,{dbName:config.name,serverSelectionTimeoutMS:5000,autoCreate:false,autoIndex:false});await assertTarget(mongoose.connection,config);}
+  catch(err){await mongoose.disconnect();throw err;}
+ }else await mongoose.connect(uri,{serverSelectionTimeoutMS:5000});
  console.log('Database connected');
 }
 module.exports=connectDB;
