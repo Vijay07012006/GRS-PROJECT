@@ -7,6 +7,7 @@ const Login = () => {
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [mfa,setMfa]=useState(null),[code,setCode]=useState('');
 
   const colors = {
     primary: "#2563eb",
@@ -42,9 +43,9 @@ const Login = () => {
 
     // ✅ Naya — sab possible formats handle karta hai
 if (res.ok) {
-// ✅ BAAD — yeh lagao
-  // Protected route fetches server-verified session identity.
-  navigate(json.workflowEnabled?'/workflow':'/student/dashboard');
+  if(res.status===202&&json.mfaRequired===true){setMfa(json);setFormData(old=>({...old,password:''}));setCode('');setLoading(false);}
+  else if(res.status===200)navigate(json.workflowEnabled?'/workflow':'/student/dashboard');
+  else {setError('Unexpected authentication response. Restart sign-in.');setLoading(false);}
 } else {
         setError(json.msg || 'Invalid email ya password.');
         setLoading(false);
@@ -56,6 +57,14 @@ if (res.ok) {
     }
   };
 
+  async function confirmMfa(e){
+    e.preventDefault();if(!mfa||loading||!/^\d{6}$/.test(code))return;setLoading(true);setError('');const entered=code;setCode('');
+    try{const response=await apiFetch('/api/v2/student-mfa/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:mfa.challenge,code:entered})});const data=await response.json().catch(()=>null);
+      if(response.ok&&data?.role==='Student'&&data.workflowEnabled===true){setMfa(null);setFormData({email:'',password:''});navigate('/workflow',{replace:true});}
+      else setError(data?.msg||'Verification could not be confirmed. Restart sign-in if needed.');
+    }catch{setError('Verification could not be confirmed. Restart sign-in if needed.');}finally{setLoading(false);}
+  }
+  function restartMfa(){setMfa(null);setCode('');setFormData(old=>({...old,password:''}));setError('');}
   const inputStyle = {
     width: '100%',
     padding: '12px 14px',
@@ -113,7 +122,13 @@ if (res.ok) {
             </div>
           )}
 
-          <form onSubmit={handleLogin}>
+          {mfa?<form onSubmit={confirmMfa}>
+            <h3>Authenticator verification</h3>
+            {mfa.enrollmentRequired?<><p>Set up a time-based authenticator using this private key. Never share or screenshot it.</p><label>Private setup key<input aria-label="Private setup key" style={inputStyle} readOnly value={mfa.setupKey||''} autoComplete="off" spellCheck={false}/></label></>:<p>Enter a fresh six-digit authenticator code.</p>}
+            <label>Authenticator code<input style={inputStyle} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,''))} required/></label>
+            <button type="submit" disabled={loading||code.length!==6} style={{width:'100%',padding:12,background:colors.primary,color:'white',border:0,borderRadius:8}}>{loading?'Verifying…':'Verify code'}</button>
+            <button type="button" disabled={loading} onClick={restartMfa} style={{marginTop:12}}>Restart sign-in</button>
+          </form>:<form onSubmit={handleLogin}>
             <label style={{ fontSize: '13px', fontWeight: '600', color: '#374151', display: 'block', marginBottom: '6px' }}>
               Email
             </label>
@@ -149,7 +164,7 @@ if (res.ok) {
             >
               {loading ? 'Logging in...' : 'Sign In to Portal'}
             </button>
-          </form>
+          </form>}
 
           <p style={{textAlign:'center',marginTop:16,fontSize:13}}><Link to="/recover-student">Student recovery (isolated pilot)</Link></p>
           <div style={{ textAlign: 'center', marginTop: '18px', fontSize: '13px', color: colors.lightText }}>

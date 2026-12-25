@@ -89,6 +89,7 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 - [Staff multifactor authentication](docs/STAFF_MFA.md)
 - [Managed student enrollment](docs/STUDENT_ENROLLMENT.md)
 - [Student password recovery](docs/STUDENT_RECOVERY.md)
+- [Student multifactor authentication](docs/STUDENT_MFA.md)
 - [Department-linked case routing and search](docs/CASE_ROUTING_SEARCH.md)
 - [Versioned institutional SLA policy](docs/SLA_POLICY.md)
 - [Private text evidence pilot](docs/CASE_EVIDENCE.md)

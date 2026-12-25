@@ -7,6 +7,9 @@ const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie
 const {signSession,versionFilter}=require("../middleware/auth");
 const {normalizeStaffEmail,strongPassword}=require("../identity/policy");
 const {studentLoginReady}=require("../identity/student-enrollment-repository");
+const {requiresStudentMfa}=require('../identity/mfa-crypto');
+const {createStudentMfaService}=require('../identity/student-mfa-service');
+const {createStudentMfaRepository}=require('../identity/student-mfa-repository');
 const StudentSecurityEvent=require("../model/StudentSecurityEvent");
 
 // GET all students
@@ -68,7 +71,7 @@ const loginStudent = async (req, res) => {
         if(pilot){const key=normalizeStaffEmail(email);if(!key)return res.status(401).json({msg:"Invalid credentials"});if(!await studentLoginReady())return res.status(503).json({msg:"Authentication unavailable"});filter={loginKey:key};}
         const student=await Student.findOne(filter);
 
-        if (!student || student.disabled===true || (pilot&&(student.loginKey!==filter.loginKey||student.email!==filter.loginKey||!(student.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(student.verifiedEnrollmentAt.valueOf())||student.verifiedEnrollmentAt>new Date())) || (!pilot&&typeof student.loginKey==='string')) {
+        if (!student || student.disabled===true || (pilot&&(student.loginKey!==filter.loginKey||student.email!==filter.loginKey||!(student.verifiedEnrollmentAt instanceof Date)||!Number.isFinite(student.verifiedEnrollmentAt.valueOf())||student.verifiedEnrollmentAt>new Date())) || (!pilot&&(typeof student.loginKey==='string'||student.mfaEnabled===true))) {
             return res.status(401).json({ msg: "Invalid credentials" });
         }
 
@@ -78,6 +81,11 @@ const loginStudent = async (req, res) => {
         }
 
         if(typeof process.env.JWT_SECRET!=="string"||process.env.JWT_SECRET.length<32)return res.status(503).json({msg:"Authentication unavailable"});
+        if(pilot&&(requiresStudentMfa()||student.mfaEnabled===true)){
+            clearSessionCookie(res);
+            try{return res.status(202).json(await createStudentMfaService(createStudentMfaRepository()).start(student));}
+            catch{return res.status(503).json({msg:'Authentication unavailable'});}
+        }
         const token=signSession(student,"Student");
 
         // Pilot telemetry is privacy-minimized; legacy behavior is unchanged.

@@ -36,7 +36,7 @@ app.use(express.json({limit:'64kb'}));
 app.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 if(process.env.TRUST_PROXY==='1')app.set('trust proxy',1);
 const authLimit=rateLimit({windowMs:15*60*1000,limit:8,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}});
-for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm'])app.use(path,authLimit);
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm'])app.use(path,authLimit);
 app.use('/api',rateLimit({windowMs:60*1000,limit:180,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}}));
 
 
@@ -92,6 +92,9 @@ if(workflowEnabled()){
   const {createMfaService}=require('./identity/mfa-service');
   const {createMfaRepository}=require('./identity/mfa-repository');
   app.use('/api/v2',createMfaRouter(createMfaService(createMfaRepository(repository))));
+  const {createStudentMfaService}=require('./identity/student-mfa-service');
+  const {createStudentMfaRepository}=require('./identity/student-mfa-repository');
+  app.use('/api/v2',createMfaRouter(createStudentMfaService(createStudentMfaRepository(repository)),{student:true}));
   app.use('/api/v2',createWorkflowRouter(makeService(repository)));
   // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
   app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));

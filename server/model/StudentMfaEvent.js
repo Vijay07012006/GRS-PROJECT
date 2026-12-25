@@ -1,0 +1,3 @@
+const mongoose=require('mongoose');const oid=mongoose.Schema.Types.ObjectId;
+const schema=new mongoose.Schema({institutionId:{type:oid,required:true,immutable:true},accountId:{type:oid,required:true,immutable:true},challengeId:{type:oid,required:true,immutable:true},kind:{type:String,enum:['challenge_issued','challenge_revoked','challenge_locked','enrolled','verified'],required:true,immutable:true},at:{type:Date,required:true,immutable:true}},{strict:'throw',autoCreate:false,autoIndex:false,versionKey:false});
+schema.index({challengeId:1,kind:1},{unique:true});schema.index({institutionId:1,accountId:1,_id:-1});module.exports=mongoose.model('StudentMfaEvent',schema);

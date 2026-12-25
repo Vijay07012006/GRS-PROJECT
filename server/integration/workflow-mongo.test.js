@@ -15,6 +15,7 @@ const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../mo
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
 const CaseEvidence=require('../model/CaseEvidence');
+const StudentMfaChallenge=require('../model/StudentMfaChallenge'),StudentMfaEvent=require('../model/StudentMfaEvent');
 const StudentRecovery=require('../model/StudentRecovery'),StudentRecoveryEvent=require('../model/StudentRecoveryEvent');
 const {createSlaPolicyService}=require('../institution/sla-policy-service'),{createSlaPolicyRepository}=require('../institution/sla-policy-repository');
 const {createStudentEnrollmentService}=require('../identity/student-enrollment-service'),{createStudentEnrollmentRepository}=require('../identity/student-enrollment-repository');
@@ -46,7 +47,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();
@@ -359,6 +360,31 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
 
   }finally{if(studentHttp)await new Promise(r=>studentHttp.close(r));for(const k of Object.keys(process.env))if(!(k in sEnv))delete process.env[k];Object.assign(process.env,sEnv);}
   await assert.rejects(service.read(enrolledAuth,org,studentCase.id),/FORBIDDEN/);assert.equal(await Case.countDocuments({_id:studentCase.id,institutionId:org}),1);assert.equal(await ProvisionEvent.countDocuments({subjectId:enrollment.accountId}),2);
+  // Student MFA: separate role, key, challenge store and enrollment scope.
+  const mfaStudentPassword=randomBytes(24).toString('base64url'),mfaStudentEmail='mfa-student@example.invalid';
+  const mfaStudent=await studentOp('provision-student',{...enrollBody,email:mfaStudentEmail,password:mfaStudentPassword});
+  const studentKey=randomBytes(32),staffKey=randomBytes(32),studentMfaEnv={...process.env};let studentMfaHttp;
+  try{
+   Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',GRS_REQUIRE_STUDENT_MFA:'true',GRS_STUDENT_MFA_ENCRYPTION_KEY:studentKey.toString('base64url'),GRS_MFA_ENCRYPTION_KEY:staffKey.toString('base64url'),JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});delete require.cache[require.resolve('../index')];studentMfaHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>studentMfaHttp.once('listening',r));
+   const {signSession}=require('../middleware/auth'),base='http://127.0.0.1:'+studentMfaHttp.address().port;
+   const post=(path,body)=>fetch(base+path,{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify(body)});
+   const signIn=p=>post('/api/student/login',{email:mfaStudentEmail,password:p}),confirm=(challenge,code)=>post('/api/v2/student-mfa/confirm',{challenge,code});
+   const passwordOnly='grs_dev_session='+signSession({_id:mfaStudent.accountId,sessionVersion:0},'Student');
+   assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:passwordOnly}})).status,401);
+   const first=await signIn(mfaStudentPassword);assert.equal(first.status,202);assert.match(first.headers.get('set-cookie'),/Expires=Thu, 01 Jan 1970/);const enrollment=await first.json();assert.equal(enrollment.enrollmentRequired,true);
+   const tokenHash=createHash('sha256').update(enrollment.challenge).digest('hex'),challenge=await StudentMfaChallenge.findOne({tokenHash}).select('+enrollmentCipher +tokenHash').lean();const secret=decryptSecret(challenge.enrollmentCipher,studentKey,mfaStudent.accountId,org);assert.equal(encodeBase32(secret),enrollment.setupKey);
+   assert.throws(()=>decryptSecret(challenge.enrollmentCipher,studentKey,mfaStudent.accountId));assert.throws(()=>decryptSecret(challenge.enrollmentCipher,studentKey,mfaStudent.accountId,otherOrg));
+   const code=totp(secret,Math.floor(Date.now()/30000));const staffService=require('../identity/mfa-service').createMfaService(require('../identity/mfa-repository').createMfaRepository());await assert.rejects(staffService.finish({challenge:enrollment.challenge,code}),/MFA_INVALID/);
+   const racing=await Promise.all([confirm(enrollment.challenge,code),confirm(enrollment.challenge,code)]);assert.equal(racing.filter(r=>r.status===200).length,1);assert.equal(racing.filter(r=>r.status===401).length,1);
+   const success=racing.find(r=>r.status===200),cookie=success.headers.get('set-cookie').split(';')[0];assert.equal((await success.json()).role,'Student');assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,200);
+   const enrolled=await Student.findById(mfaStudent.accountId).select('+mfaCipher').lean();assert.equal(enrolled.mfaEnabled,true);assert.equal(enrolled.sessionVersion,1);assert.notEqual(enrolled.mfaCipher,enrollment.setupKey);assert.equal((await StudentMfaChallenge.findById(challenge._id).select('+enrollmentCipher').lean()).enrollmentCipher,undefined);
+   const again=await signIn(mfaStudentPassword);assert.equal(again.status,202);const verified=await again.json();assert.equal(verified.enrollmentRequired,false);assert.equal(verified.setupKey,undefined);assert.equal((await confirm(verified.challenge,code)).status,401);
+   const step=Math.max(enrolled.mfaLastStep+1,Math.floor(Date.now()/30000));const next=await confirm(verified.challenge,totp(secret,step));assert.equal(next.status,200);const verifiedCookie=next.headers.get('set-cookie').split(';')[0];
+   const recovery=createStudentRecoveryService(createStudentRecoveryRepository()),scope={institutionId:org,accountId:mfaStudent.accountId};const issued=await recovery.issue(scope),newPassword=randomBytes(24).toString('base64url');await recovery.reset({email:mfaStudentEmail,token:issued.token,newPassword});const changed=await Student.findById(mfaStudent.accountId).select('+mfaCipher').lean();assert.equal(changed.mfaEnabled,true);assert.equal(changed.mfaCipher,enrolled.mfaCipher);assert.equal(changed.sessionVersion,2);assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:verifiedCookie}})).status,401);
+   process.env.GRS_REQUIRE_STUDENT_MFA='false';const stillMfa=await signIn(newPassword);assert.equal(stillMfa.status,202);assert.equal((await stillMfa.json()).enrollmentRequired,false);
+   delete process.env.GRS_STUDENT_MFA_ENCRYPTION_KEY;assert.equal((await signIn(newPassword)).status,503);
+   assert.equal(await StudentMfaEvent.countDocuments({accountId:mfaStudent.accountId,kind:'enrolled'}),1);assert.equal(await StudentMfaEvent.countDocuments({accountId:mfaStudent.accountId,kind:'verified'}),1);assert.equal(await StudentSecurityEvent.countDocuments({accountId:mfaStudent.accountId,kind:'login'}),2);secret.fill(0);
+  }finally{if(studentMfaHttp)await new Promise(r=>studentMfaHttp.close(r));for(const k of Object.keys(process.env))if(!(k in studentMfaEnv))delete process.env[k];Object.assign(process.env,studentMfaEnv);}
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 
