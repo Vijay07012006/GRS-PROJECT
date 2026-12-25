@@ -419,3 +419,37 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.disconnect();
  }
 });
+
+// Only the isolated CI container uses the fixed staging DB name. The real
+// initializer cannot use the loopback URI: the test's connection wrapper
+// supplies synthetic Atlas SRV metadata, while all writes are actual MongoDB
+// transactions in the disposable CI replica set. No external DB or secret.
+test('hosted staging bootstrap and six MFA-backed roles on isolated CI replica', {skip:process.env.GITHUB_ACTIONS!=='true'},async()=>{
+ const {databaseConfig,assertHostedTarget,DATABASE,USER}=require('../config/hosted-staging');
+ const {accounts,email,initializeHostedStaging}=require('../identity/hosted-bootstrap');
+ const host='cluster-test.example.mongodb.net',key=()=>randomBytes(32).toString('base64url');
+ const env={NODE_ENV:'production',GRS_HOSTED_STAGING_ENABLED:'true',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',GRS_DISTRIBUTED_RATE_LIMIT:'true',GRS_REQUIRE_STAFF_MFA:'true',GRS_REQUIRE_STUDENT_MFA:'true',RENDER:'true',TRUST_PROXY:'1',FRONTEND_URL:'https://grs-staging-test.onrender.com',RENDER_EXTERNAL_URL:'https://grs-staging-test.onrender.com',GRS_MFA_ENCRYPTION_KEY:key(),GRS_STUDENT_MFA_ENCRYPTION_KEY:key(),JWT_SECRET:randomBytes(32).toString('hex'),GRS_STAGING_MARKER:randomBytes(32).toString('hex'),GRS_STAGING_ACCESS_KEY:randomBytes(32).toString('hex'),GRS_STAGING_ATLAS_HOST:host,MONGO_URI:`mongodb+srv://${USER}:${randomBytes(24).toString('hex')}@${host}/${DATABASE}?retryWrites=true&w=majority`};
+ const saved={...process.env},passwords=Object.fromEntries(accounts.map(([label])=>[label,randomBytes(24).toString('hex')]));let server;
+ try{
+  await mongoose.connect(uri,{dbName:DATABASE,serverSelectionTimeoutMS:4000,autoIndex:false,autoCreate:false});
+  assert.equal(mongoose.connection.host,'127.0.0.1');assert.equal(mongoose.connection.port,27029);assert.equal((await mongoose.connection.db.admin().command({hello:1})).setName,'grsrs');assert.equal((await mongoose.connection.db.listCollections().toArray()).length,0);
+  const c={name:mongoose.connection.name,db:mongoose.connection.db,getClient:()=>({options:{srvHost:host}}),transaction:mongoose.connection.transaction.bind(mongoose.connection)},target=databaseConfig(env);
+  const init=await initializeHostedStaging(c,target,passwords);assert.equal(init.accounts.length,6);await assertHostedTarget(c,target);await assert.rejects(initializeHostedStaging(c,target,passwords),/empty/);
+  assert.equal(await Admin.countDocuments(),5);assert.equal(await Student.countDocuments(),1);assert.equal(await Membership.countDocuments(),5);assert.equal(await Owner.countDocuments(),1);assert.equal(await Unit.countDocuments(),2);
+  Object.assign(process.env,env);delete require.cache[require.resolve('../index')];server=require('../index').listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port;
+  assert.equal((await fetch(base+'/api/auth/session')).status,403);
+  const opened=await fetch(base+'/staging-access',{method:'POST',body:new URLSearchParams({key:env.GRS_STAGING_ACCESS_KEY}),headers:{origin:env.FRONTEND_URL},redirect:'manual'});assert.equal(opened.status,303);const gate=opened.headers.get('set-cookie').split(';')[0];assert.match(opened.headers.get('set-cookie'),/Secure/i);
+  const cookies={},org=String((await College.findOne({code:'GRS-STAGING'}))._id);
+  const post=(path,body,cookie=gate)=>fetch(base+path,{method:'POST',headers:{origin:env.FRONTEND_URL,'content-type':'application/json',cookie},body:JSON.stringify(body)});
+  for(const [label,role] of accounts){
+   const student=role==='Student';const login=await post(student?'/api/student/login':'/api/admin/login',{email:email(label),password:passwords[label]});assert.equal(login.status,202);const ch=await login.json();assert.equal(ch.enrollmentRequired,true);
+   const tokenHash=createHash('sha256').update(ch.challenge).digest('hex');const record=await (student?StudentMfaChallenge:MfaChallenge).findOne({tokenHash}).select('+enrollmentCipher +tokenHash').lean();const account=await (student?Student:Admin).findOne({loginKey:email(label)});const secret=decryptSecret(record.enrollmentCipher,Buffer.from(student?env.GRS_STUDENT_MFA_ENCRYPTION_KEY:env.GRS_MFA_ENCRYPTION_KEY,'base64url'),String(account._id),...(student?[org]:[]));
+   const code=totp(secret,Math.floor(Date.now()/30000));secret.fill(0);const finish=await post(student?'/api/v2/student-mfa/confirm':'/api/v2/mfa/confirm',{challenge:ch.challenge,code});assert.equal(finish.status,200);const session=finish.headers.get('set-cookie');assert(session.startsWith('__Host-grs_session='));assert.match(session,/Secure/i);cookies[role]=gate+'; '+session.split(';')[0];
+   const scope=await fetch(base+'/api/v2/institutions/'+org+'/context',{headers:{cookie:cookies[role]}});assert.equal(scope.status,200);assert.equal((await scope.json()).role,role);
+  }
+  const route='/api/v2/institutions/'+org+'/cases',created=await post(route,{title:'Staging verification case',description:'Synthetic case lifecycle',category:'technology'},cookies.Student);assert.equal(created.status,201);const caseId=(await created.json()).id;assert(caseId);assert.equal(await Case.countDocuments(),1);
+  assert.equal((await fetch(base+route,{headers:{cookie:cookies.InstitutionAdmin}})).status,403);assert.equal((await fetch(base+'/api/v2/institutions/'+org+'/audit/'+caseId,{headers:{cookie:cookies.Auditor}})).status,200);
+  assert.equal((await fetch(base+'/api/college',{headers:{cookie:cookies.Student}})).status,404);assert.equal((await fetch(base+route,{headers:{cookie:gate}})).status,401);
+  await post('/api/student/logout',{userId:String((await Student.findOne({loginKey:email('student')}))._id)},cookies.Student);assert.equal((await fetch(base+'/api/auth/session',{headers:{cookie:cookies.Student}})).status,401);
+ }finally{if(server)await new Promise(r=>server.close(r));await mongoose.disconnect();for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);}
+});

@@ -26,6 +26,11 @@ app.disable('x-powered-by');
 app.use(helmet({
   contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'"],scriptSrcAttr:["'none'"],styleSrc:["'self'","'unsafe-inline'"],fontSrc:["'self'"],imgSrc:["'self'","data:"],connectSrc:["'self'"],objectSrc:["'none'"],baseUri:["'none'"],frameAncestors:["'none'"],formAction:["'self'"],upgradeInsecureRequests:process.env.NODE_ENV==='production'?[]:null}}
 }));
+const hostedStaging=process.env.GRS_HOSTED_STAGING_ENABLED==='true';
+if(hostedStaging){
+ const {hostedStagingConfig}=require('./config/hosted-staging');hostedStagingConfig(process.env);
+ app.use(require('./middleware/stagingAccess').stagingAccess());
+}
 // Reject hostile browser origins even for simple requests that can reach the server.
 app.use('/api',(req,res,next)=>{
   const origin=req.get('origin');
@@ -38,8 +43,9 @@ app.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 if(process.env.TRUST_PROXY==='1')app.set('trust proxy',1);
 const sharedLimit=workflowEnabled()&&process.env.GRS_DISTRIBUTED_RATE_LIMIT==='true';
 const rateOptions=(scope,windowMs,limit)=>({windowMs,limit,standardHeaders:true,legacyHeaders:false,passOnStoreError:false,message:{msg:'Too many requests; try again later'},...(sharedLimit?{store:new MongoRateLimitStore({scope,secret:process.env.JWT_SECRET})}:{})});
-const authLimit=rateLimit(rateOptions('auth',15*60*1000,8));
-for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm'])app.use(path,authLimit);
+const authLimit=rateLimit(rateOptions('auth',15*60*1000,hostedStaging?24:8));
+const stagingGlobalAuth=hostedStaging?rateLimit({...rateOptions('staging-auth',15*60*1000,60),keyGenerator:()=> 'staging-global-auth'}):null;
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password','/api/v2/invitations/accept','/api/v2/recovery/reset','/api/v2/student-recovery/reset','/api/v2/mfa/confirm','/api/v2/student-mfa/confirm']){if(stagingGlobalAuth)app.use(path,stagingGlobalAuth);app.use(path,authLimit);}
 app.use('/api',rateLimit(rateOptions('api',60*1000,180)));
 
 
