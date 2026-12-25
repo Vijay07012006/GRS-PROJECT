@@ -15,6 +15,7 @@ const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../mo
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
 const CaseEvidence=require('../model/CaseEvidence');
+const RateLimitBucket=require('../model/RateLimitBucket');
 const StudentMfaChallenge=require('../model/StudentMfaChallenge'),StudentMfaEvent=require('../model/StudentMfaEvent');
 const StudentRecovery=require('../model/StudentRecovery'),StudentRecoveryEvent=require('../model/StudentRecoveryEvent');
 const {createSlaPolicyService}=require('../institution/sla-policy-service'),{createSlaPolicyRepository}=require('../institution/sla-policy-repository');
@@ -47,7 +48,28 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent,RateLimitBucket]){await model.createCollection();await model.createIndexes();}
+  // Two independent instances using the real Mongo counter store must share
+  // one normalized source budget; no raw client source or secret is persisted.
+  const {MongoRateLimitStore,assertRateLimitIndexes}=require('../middleware/mongoRateLimitStore');
+  const rateSecret=randomBytes(32).toString('hex'),fixedRateTime=Date.now(),source='2001:db8::/56';
+  const storeFor=scope=>{const store=new MongoRateLimitStore({scope,secret:rateSecret,clock:()=>fixedRateTime});store.init({windowMs:60000,limit:8});return store;};
+  const limiterA=storeFor('auth'),limiterB=storeFor('auth'),apiLimiter=storeFor('api');
+  const rateResults=await Promise.all(Array.from({length:12},(_,i)=>(i%2?limiterA:limiterB).increment(source)));
+  assert.equal(rateResults.filter(r=>r.totalHits<=8).length,8);assert.equal(rateResults.filter(r=>r.totalHits===9).length,4);
+  assert.equal((await apiLimiter.increment(source)).totalHits,1);assert.equal(await RateLimitBucket.countDocuments(),2);
+  const buckets=await RateLimitBucket.find().lean();assert(buckets.every(b=>/^[a-f0-9]{64}$/.test(b.keyHash)&&!JSON.stringify(b).includes(source)&&!JSON.stringify(b).includes(rateSecret)));
+  await assertRateLimitIndexes();
+  // Actual independent HTTP middleware shares budget and returns 429 rather
+  // than fallback. Fixed injected clock avoids wall-clock boundary flakiness.
+  const express=require('express'),{rateLimit}=require('express-rate-limit');
+  const makeRateApp=()=>{const app=express();app.use(rateLimit({windowMs:60000,limit:8,store:storeFor('auth'),passOnStoreError:false,standardHeaders:true,legacyHeaders:false}));app.get('/limited',(_q,r)=>r.sendStatus(200));return app.listen(0,'127.0.0.1');};
+  const rateA=makeRateApp(),rateB=makeRateApp();
+  try{
+   await Promise.all([rateA,rateB].map(server=>new Promise(resolve=>server.once('listening',resolve))));
+   const requests=await Promise.all(Array.from({length:10},(_,i)=>fetch('http://127.0.0.1:'+(i%2?rateA:rateB).address().port+'/limited')));
+   assert.equal(requests.filter(r=>r.status===200).length,8);assert.equal(requests.filter(r=>r.status===429).length,2);
+  }finally{await Promise.all([rateA,rateB].map(server=>new Promise(r=>server.close(r))));}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();

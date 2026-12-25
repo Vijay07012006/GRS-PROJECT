@@ -60,6 +60,8 @@ jobs:
           done
           exit 1
       - run: npm run test:integration --prefix server
+      - name: Verify disposable backup and restore
+        run: bash scripts/ci-backup-restore.sh
       - name: Build and smoke-test release container
         shell: bash
         run: |

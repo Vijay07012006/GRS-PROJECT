@@ -19,7 +19,9 @@ function readRuntime(env=process.env){
   if(env.GRS_REQUIRE_STUDENT_MFA!==undefined&&!['true','false'].includes(env.GRS_REQUIRE_STUDENT_MFA))throw Error('Invalid student MFA configuration');
   if(env.GRS_REQUIRE_STUDENT_MFA==='true'&&(env.GRS_WORKFLOW_ENABLED!=='true'||!studentMfaKey(env)))throw Error('Isolated student MFA requires protected configuration');
   if(env.GRS_STUDENT_MFA_ENCRYPTION_KEY!==undefined&&!studentMfaKey(env))throw Error('Invalid student MFA encryption configuration');
-  if(env.GRS_WORKFLOW_ENABLED==='true')pilotDatabaseConfig(env);
+  if(env.GRS_DISTRIBUTED_RATE_LIMIT!==undefined&&!['true','false'].includes(env.GRS_DISTRIBUTED_RATE_LIMIT))throw Error('Invalid shared rate limit configuration');
+  if(env.GRS_DISTRIBUTED_RATE_LIMIT==='true'&&env.GRS_WORKFLOW_ENABLED!=='true')throw Error('Shared rate limit is isolated only');
+  if(env.GRS_WORKFLOW_ENABLED==='true'){pilotDatabaseConfig(env);if(env.GRS_DISTRIBUTED_RATE_LIMIT!=='true')throw Error('Isolated protected startup requires shared rate limiting');}
   const port=env.PORT===undefined?5000:Number(env.PORT);
   if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid listener configuration');
   return Object.freeze({port,frontendOrigin:frontend.origin});

@@ -5,7 +5,7 @@ const mongoose=require('mongoose'),bcrypt=require('bcrypt');
 const TEST_URI='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
 const name='grs_test_ui_'+crypto.randomBytes(12).toString('hex'),marker=crypto.randomBytes(16).toString('hex');
 const port=43198;
-Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:'+port,GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',TRUST_PROXY:'0',MONGO_URI:TEST_URI});
+Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:'+port,GRS_WORKFLOW_ENABLED:'true',GRS_DISTRIBUTED_RATE_LIMIT:'true',PUBLIC_REGISTRATION_ENABLED:'false',TRUST_PROXY:'0',MONGO_URI:TEST_URI});
 const Admin=require('../model/Admin'),Student=require('../model/student'),College=require('../model/collage'),Membership=require('../model/WorkflowMembership'),Case=require('../model/WorkflowCase');
 const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
 const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
@@ -15,6 +15,7 @@ const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../mo
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
 const CaseEvidence=require('../model/CaseEvidence');
+const RateLimitBucket=require('../model/RateLimitBucket');
 const StudentMfaChallenge=require('../model/StudentMfaChallenge'),StudentMfaEvent=require('../model/StudentMfaEvent');
 const StudentRecovery=require('../model/StudentRecovery'),StudentRecoveryEvent=require('../model/StudentRecoveryEvent');
 const {makeService}=require('../workflow/service'),{createRepository}=require('../workflow/repository');
@@ -32,7 +33,7 @@ async function main(){
  const hello=await mongoose.connection.db.admin().command({hello:1});
  if(hello.setName!=='grsrs'||mongoose.connection.name!==name||(await mongoose.connection.db.listCollections().toArray()).length)throw Error('Unexpected test database');
  await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
- for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent]){await model.createCollection();await model.createIndexes();}
+ for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence,StudentRecovery,StudentRecoveryEvent,StudentMfaChallenge,StudentMfaEvent,RateLimitBucket]){await model.createCollection();await model.createIndexes();}
  const college=await College.create({name:'Fictional North Campus',code:'DEMO-NORTH'}),institutionId=String(college._id);
  // A temporary synthetic-only passphrase is supplied by the test runner,
  // never returned, stored in source, printed or used by production.

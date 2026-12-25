@@ -91,6 +91,7 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 - [Student password recovery](docs/STUDENT_RECOVERY.md)
 - [Student multifactor authentication](docs/STUDENT_MFA.md)
 - [Identity and account-recovery release gates](docs/IDENTITY_RELEASE_GATES.md)
+- [Shared request limits and recovery runbook](docs/RELIABILITY.md)
 - [Department-linked case routing and search](docs/CASE_ROUTING_SEARCH.md)
 - [Versioned institutional SLA policy](docs/SLA_POLICY.md)
 - [Private text evidence pilot](docs/CASE_EVIDENCE.md)
