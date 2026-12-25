@@ -31,8 +31,8 @@ async function publicChecks(){
   const role=page.getByLabel('Explore a role');const entries=[['Student',3],['Triage',2],['Resolver',3],['Supervisor',5],['Auditor',5],['InstitutionAdmin',0]];
   for(const [name,count] of entries){
    stage='public fictional '+name+' role selection';await role.selectOption(name);stage='public fictional '+name+' role rows';
-   if(count>0){await waitVisible(page.locator('.grs-list button').first());assert.equal(await page.locator('.grs-list button').count(),count);await page.locator('.grs-list button').first().click();await waitVisible(page.locator('.grs-detail h2'));if(name==='Auditor'){assert.equal(await page.getByText('Audit evidence',{exact:true}).count(),1);assert.equal(await page.locator('.grs-description').count(),0);}}
-   else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('.grs-list button').count(),0);}
+   if(count>0){await waitVisible(page.locator('[aria-label="Cases"] button').first());assert.equal(await page.locator('[aria-label="Cases"] button').count(),count);await page.locator('[aria-label="Cases"] button').first().click();await waitVisible(page.locator('.grs-detail h2'));if(name==='Auditor'){assert.equal(await page.getByText('Audit evidence',{exact:true}).count(),1);assert.equal(await page.locator('.grs-description').count(),0);}}
+   else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('[aria-label="Cases"] button').count(),0);}
    stage='public fictional '+name+' mobile layout';await assertNoOverflow(page);
   }
   stage='public fictional student role reselect';await role.selectOption('Student');
@@ -41,7 +41,7 @@ async function publicChecks(){
   stage='public fictional subject input';await form.getByRole('textbox',{name:'Subject',exact:true}).fill('Fictional browser test');
   stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
   stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
-  stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
+  stage='public fictional case appears';await waitVisible(page.locator('[aria-label="Cases"]').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
   stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected pilot|Sign in/i}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
@@ -60,11 +60,11 @@ async function protectedChecks(pass){
    await page.waitForURL('**/workflow');await waitVisible(page.getByLabel('Verified institution'));await page.getByLabel('Verified institution').locator('option:checked').filter({hasText:'Fictional North Campus'}).waitFor({state:'attached',timeout:15000});assert.match(await page.getByLabel('Verified institution').locator('option:checked').innerText(),/Fictional North Campus/);
    const cookies=await context.cookies();assert(cookies.some(c=>c.name==='grs_dev_session'&&c.httpOnly&&c.sameSite==='Strict'));assert.equal(await page.evaluate(()=>document.cookie.includes('grs_dev_session')),false);
    if(role==='InstitutionAdmin'){
-    await waitVisible(page.getByRole('heading',{name:'Institution administration'}));assert.equal(await page.locator('.grs-list button').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
+    await waitVisible(page.getByRole('heading',{name:'Institution administration'}));await waitVisible(page.getByRole('button',{name:/Fictional base campus/}));await waitVisible(page.getByRole('button',{name:/Fictional student department/}));assert.equal(await page.locator('[aria-label="Cases"]').count(),0);assert.equal(await page.locator('.grs-register').count(),0);assert.equal(await page.locator('.grs-detail').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
    }else{
-    await waitVisible(page.locator('.grs-list button').first());
-    const expected=role==='Triage'||role==='Resolver'?1:2;assert.equal(await page.locator('.grs-list button').count(),expected);
-    if(role==='Auditor'){assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.locator('.grs-list button').first().click();await waitVisible(page.getByRole('heading',{name:'Audit evidence'}));assert.equal(await page.locator('.grs-description').count(),0);}
+    await waitVisible(page.locator('[aria-label="Cases"] button').first());
+    const expected=role==='Triage'||role==='Resolver'?1:2;assert.equal(await page.locator('[aria-label="Cases"] button').count(),expected);
+    if(role==='Auditor'){assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.locator('[aria-label="Cases"] button').first().click();await waitVisible(page.getByRole('heading',{name:'Audit evidence'}));assert.equal(await page.locator('.grs-description').count(),0);}
     if(role==='Resolver')assert.equal(await page.getByRole('button',{name:/Study area Wi-Fi connection/}).count(),0);
     if(role==='Triage')assert.equal(await page.getByRole('button',{name:/Projector image quality/}).count(),0);
     stage='protected report '+role;
