@@ -18,19 +18,13 @@ const Register = () => {
     e.preventDefault();
     try {
       // ✅ URL fix kiya
-      const getApiUrl = () => {
-        const base = import.meta.env.VITE_API_URL || "https://grivance.onrender.com";
-        return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-      };
-      const apiBase = getApiUrl();
+      const apiBase = "";
       const res = await axios.post(`${apiBase}/api/student/register`, formData);
  if (res.data.msg === "Student added successfully") {
   alert("Registration successful!");
 
   // ✅ correct data store karo
-  localStorage.setItem("studentName", res.data.name);
-  localStorage.setItem("isLoggedIn", "true");
-  localStorage.setItem("studentId", res.data.studentId);
+  // Registration never creates an authenticated session.
 
   // ✅ redirect
  navigate("/login");
@@ -102,7 +96,7 @@ const Register = () => {
           </div>
           <div style={{ marginBottom: '15px' }}>
             <label style={styles.label}>Password</label>
-            <input style={styles.input} type="password" name="password" onChange={handleChange} required />
+            <input style={styles.input} type="password" name="password" minLength={12} maxLength={72} autoComplete="new-password" onChange={handleChange} required />
           </div>
           <button type="submit" style={styles.button}>Register Now</button>
           <p style={{ textAlign: 'center', fontSize: '14px', marginTop: '15px' }}>

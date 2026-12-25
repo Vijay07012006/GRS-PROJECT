@@ -1,0 +1,82 @@
+import {useState} from 'react';
+import {Link} from 'react-router-dom';
+import {availableActions,categories,caseRef,dateLabel,dateTimeLabel,labelState,roleDescriptions,roleLabels,summarize,slaLabels} from './presentation';
+import './workflow.css';
+
+function StateBadge({state}){return <span className={'grs-state '+(state==='resolved'?'is-success':state==='rejected'?'is-danger':state==='awaiting_student'?'is-warning':'')}>{labelState(state)}</span>;}
+function NewCase({onCreate,busy}){
+ const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[category,setCategory]=useState('technology');
+ return <form className="grs-form" onSubmit={async e=>{e.preventDefault();if(await onCreate({title:title.trim(),description:description.trim(),category})){setTitle('');setDescription('');}}}>
+  <div className="grs-card-header"><div><p className="grs-eyebrow">NEW REQUEST</p><h2>Submit a grievance</h2></div><span className="grs-badge">Private by default</span></div>
+  <label>Subject<input required maxLength={160} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Briefly describe the issue"/></label>
+  <label>Category<select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c} value={c}>{c[0].toUpperCase()+c.slice(1)}</option>)}</select></label>
+  <label>Details<textarea required maxLength={5000} rows={5} value={description} onChange={e=>setDescription(e.target.value)} placeholder="Explain what happened, where and what you need."/><small>Do not include passwords, payment data or unnecessary personal details.</small></label>
+  <button className="grs-primary" disabled={busy||!title.trim()||!description.trim()}>{busy?'Submitting…':'Submit case'}</button>
+ </form>;
+}
+function TransitionForm({detail,role,resolvers,onTransition,busy}){
+ const options=availableActions(role,detail.state,detail);
+ const [chosen,setChosen]=useState(''),[priority,setPriority]=useState('normal'),[assignee,setAssignee]=useState(''),[note,setNote]=useState(''),[rating,setRating]=useState(5);
+ const current=options.find(x=>x.id===chosen);
+ if(!options.length)return <div className="grs-muted-box">No action is currently available for your role and this case state.</div>;
+ return <form className="grs-form grs-action" onSubmit={async e=>{e.preventDefault();if(!current)return;const input={};if(current.fields.includes('priority'))input.priority=priority;if(current.fields.includes('assigneeId'))input.assigneeId=assignee;if(current.fields.includes('note'))input.note=note.trim();if(current.fields.includes('rating'))input.rating=Number(rating);if(await onTransition(detail.id,detail.revision,chosen,input)){setChosen('');setNote('');}}}>
+  <h3>Next action</h3><label>Choose a permitted action<select required value={chosen} onChange={e=>setChosen(e.target.value)}><option value="">Select action</option>{options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
+  {current?.fields.includes('priority')&&<label>Priority<select value={priority} onChange={e=>setPriority(e.target.value)}>{['low','normal','high','urgent'].map(p=><option key={p}>{p}</option>)}</select></label>}
+  {current?.fields.includes('assigneeId')&&<label>Verified resolution officer<select required value={assignee} onChange={e=>setAssignee(e.target.value)}><option value="">Select officer</option>{resolvers.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>}
+  {current?.fields.includes('rating')&&<label>Resolution rating<select value={rating} onChange={e=>setRating(Number(e.target.value))}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} / 5</option>)}</select></label>}
+  {current?.fields.includes('note')&&<label>{chosen==='submit_feedback'?'Optional feedback':'Case-visible note'}<textarea required={chosen!=='submit_feedback'} maxLength={2000} rows={3} value={note} onChange={e=>setNote(e.target.value)} placeholder="Record the reason or next step."/></label>}
+  <button className="grs-primary" disabled={busy||!current||current.fields.includes('assigneeId')&&!assignee||current.fields.includes('note')&&chosen!=='submit_feedback'&&!note.trim()}>{busy?'Working…':'Confirm action'}</button>
+ </form>;
+}
+function Timeline({events,audit}){
+ return <ol className="grs-timeline">{[...(events||[])].reverse().map((e,i)=><li key={e.revision??i}><span className="grs-timeline-dot"/><div><strong>{String(e.kind).replaceAll('_',' ')}</strong><p>{roleLabels[e.actorRole]||'Authorized actor'} · {dateLabel(e.at)} · revision {e.revision}</p>{!audit&&e.note&&<p className="grs-note">{e.note}</p>}</div></li>)}</ol>;
+}
+export default function Workspace({demo=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset}){
+ const [search,setSearch]=useState(''),[status,setStatus]=useState('all'),[creating,setCreating]=useState(false);
+ const legalRole=Object.hasOwn(roleLabels,role)?role:null;
+ const audit=role==='Auditor';
+ const filtered=rows.filter(row=>(status==='all'||row.state===status)&&(!search.trim()||((row.title||caseRef(row.id))+' '+caseRef(row.id)).toLowerCase().includes(search.trim().toLowerCase())));
+ const metrics=summarize(rows);
+ return <main className="grs-workspace">
+  <aside className="grs-sidebar">
+   <Link to="/" className="grs-brand"><span className="grs-mark">G</span><span>GRS <small>Case operations</small></span></Link>
+   <p className="grs-sidebar-caption">WORKSPACE</p>
+   <label className="grs-scope-label">{demo?'Explore a role':'Verified institution'}
+    <select value={scope||''} onChange={e=>{setSearch('');setStatus('all');setCreating(false);onScope(e.target.value);}} disabled={busy||loading}>
+     {!contexts.length&&<option value="">No assigned institution</option>}
+     {contexts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+    </select></label>
+   <div className="grs-nav-active"><span className="grs-nav-icon">▦</span>{audit?'Audit review':'Case overview'}</div>
+   <div className="grs-side-info"><span className="grs-side-dot"/><div><strong>{demo?'Fictional sandbox':'Authenticated pilot'}</strong><p>{demo?'No server or live records':'Membership checked by server'}</p></div></div>
+   <div className="grs-side-bottom"><Link to={demo?'/workflow':'/demo'}>{demo?'Open protected pilot ↗':'Explore public demo ↗'}</Link>{demo?<button onClick={onDemoReset}>Reset fictional data</button>:<button onClick={onSignOut}>Sign out</button>}</div>
+  </aside>
+  <section className="grs-main">
+   <header className="grs-top"><div><p className="grs-eyebrow">{demo?'INTERACTIVE PORTFOLIO DEMO':'INSTITUTION OPERATIONS'}</p><h1>{audit?'Audit & accountability':'Grievance operations'}</h1><p>{legalRole?roleLabels[role]:'No verified role'}{legalRole?' · '+roleDescriptions[role]:''}</p></div><span className="grs-top-badge">{demo?'SYNTHETIC DATA':'PRIVATE PILOT'}</span></header>
+   {demo&&<div className="grs-banner">This experience uses fictional records and simulated transitions. It never accesses the live database or sends notifications.</div>}
+   {!demo&&identity&&<div className="grs-identity">Signed in as <strong>{identity.name||'Authorized user'}</strong> · API permissions are evaluated on every request.</div>}
+   {error&&<div role="alert" className="grs-error"><strong>Request not confirmed</strong><p>{error}</p><button onClick={onRefresh} disabled={busy}>Refresh / retry</button></div>}
+   {!legalRole?<section className="grs-empty"><h2>{loading?'Verifying workspace membership':'No verified membership'}</h2><p>{loading?'Checking authorized institutions…':'Ask an authorized institution administrator to verify enrollment or membership. No case data is available.'}</p></section>:role==='InstitutionAdmin'?<section className="grs-empty"><p className="grs-eyebrow">LEAST PRIVILEGE</p><h2>Institution settings</h2><p>Institution administrators have no default access to grievance text. Membership provisioning and administrative configuration are controlled separately; no self-grant or unrestricted export is exposed.</p></section>:<>
+    {(!audit)&&<div className="grs-metrics" aria-label="Loaded case summaries">{[['Loaded cases',metrics.loaded,'In this result page'],['Needs attention',metrics.attention,'Intake or waiting'],['SLA risks',metrics.risks,'Overdue or escalated'],['Resolved',metrics.resolved,'Completed on this page']].map(([label,n,hint])=><div className="grs-metric" key={label}><span>{label}</span><strong>{loading||error?'—':n}</strong><small>{hint}</small></div>)}</div>}
+    <div className="grs-section-header"><div><h2>{audit?'Redacted case register':'Case register'}</h2><p>{audit?'No names, case narratives, or assignee IDs.':'Browse cases within your verified scope.'}</p></div><div className="grs-buttons"><button className="grs-secondary" onClick={onRefresh} disabled={busy||loading}>Refresh</button>{role==='Student'&&<button className="grs-primary" onClick={()=>setCreating(!creating)} disabled={busy}>{creating?'Close form':'+ New grievance'}</button>}</div></div>
+    {creating&&role==='Student'&&<section className="grs-card grs-create"><NewCase onCreate={async body=>{const ok=await onCreate(body);if(ok)setCreating(false);return ok;}} busy={busy}/></section>}
+    <div className="grs-content">
+     <section className="grs-card grs-register"><div className="grs-filters"><label><span>Search loaded cases</span><input value={search} placeholder="Title or reference" onChange={e=>setSearch(e.target.value)}/></label><label><span>Status</span><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option>{[...new Set(rows.map(x=>x.state))].map(s=><option key={s} value={s}>{labelState(s)}</option>)}</select></label></div>
+      {loading?<p role="status" className="grs-placeholder">Loading verified data…</p>:error&&rows.length===0?<p className="grs-placeholder">Data unavailable. Refresh to retry.</p>:filtered.length===0?<p className="grs-placeholder">No matching records in this result page.</p>:<div className="grs-list" aria-label="Cases">{filtered.map(row=><button className={'grs-row '+(detail?.id===row.id?'selected':'')} key={row.id} onClick={()=>onSelect(row.id)} disabled={busy}><div><small>{caseRef(row.id)} · {dateLabel(row.updatedAt||row.createdAt)}</small><strong>{audit?'Redacted case record':row.title}</strong><span>{audit?'Revision '+row.revision:row.category+' · '+row.priority+' priority'+(row.slaState&&slaLabels[row.slaState]?' · '+slaLabels[row.slaState]:'')}</span></div><StateBadge state={row.state}/></button>)}</div>}
+      {nextCursor&&<button className="grs-secondary grs-next" disabled={loading||busy} onClick={onNext}>Next page →</button>}
+     </section>
+     <section className="grs-card grs-detail">
+      {detail?<><div className="grs-card-header"><div><p className="grs-eyebrow">{caseRef(detail.id)} · REV {detail.revision}</p><h2>{audit?'Audit evidence':detail.title}</h2></div>{detail.state&&<StateBadge state={detail.state}/>}</div>
+      {!audit&&<p className="grs-description">{detail.description}</p>}
+      {!audit&&<div className="grs-sla"><div><small>Resolution target</small><strong>{detail.dueAt?dateTimeLabel(detail.dueAt):'Not available'}</strong></div><div><small>SLA status</small><strong className={detail.slaState==='overdue'||detail.slaState==='escalated'?'grs-sla-alert':''}>{slaLabels[detail.slaState]||'Not available'}</strong></div></div>}
+      {!audit&&detail.feedback&&<div className="grs-muted-box"><strong>Case feedback: {detail.feedback.rating}/5</strong>{detail.feedback.note&&<p>{detail.feedback.note}</p>}</div>}
+      {!audit&&detail.notificationPreview&&<div className="grs-preview"><small>NOTIFICATION PREVIEW · NOT SENT</small><strong>{detail.notificationPreview.audience}</strong><p>{detail.notificationPreview.message}</p></div>}
+
+      {!audit&&<TransitionForm key={detail.id+':'+detail.revision+':'+role} detail={detail} role={role} resolvers={resolvers} onTransition={onTransition} busy={busy}/>}
+      <h3>{audit?'Redacted event history':'Case timeline'}</h3><Timeline events={detail.events} audit={audit}/></>:<div className="grs-blank"><span className="grs-blank-icon">◎</span><h3>Select a case</h3><p>Open a record to view case details, permitted actions and its event history.</p></div>}
+     </section>
+    </div>
+   </>}
+   <footer className="grs-footer">GRS · Privacy-aware grievance workflows <span>{demo?'Demo only':'Authorized access only'}</span></footer>
+  </section>
+ </main>;
+}

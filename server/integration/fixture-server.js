@@ -1,0 +1,50 @@
+// Isolated local browser-verification server. Fixed loopback only, fresh
+// marked DB, synthetic identities, no production settings/credentials.
+const crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
+const mongoose=require('mongoose'),bcrypt=require('bcrypt');
+const TEST_URI='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
+const name='grs_test_ui_'+crypto.randomBytes(12).toString('hex'),marker=crypto.randomBytes(16).toString('hex');
+const port=43198;
+Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:'+port,GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',TRUST_PROXY:'0',MONGO_URI:TEST_URI});
+const Admin=require('../model/Admin'),Student=require('../model/student'),College=require('../model/collage'),Membership=require('../model/WorkflowMembership'),Case=require('../model/WorkflowCase');
+const {makeService}=require('../workflow/service'),{createRepository}=require('../workflow/repository');
+let server,owned=false,stopping=false;
+async function clean(){
+ if(stopping)return;stopping=true;
+ try{
+  if(server)await new Promise(r=>server.close(r));
+  if(owned&&mongoose.connection.name===name&&/^grs_test_ui_[a-f0-9]{24}$/.test(name)&&await mongoose.connection.db.collection('grs_test_owner').findOne({marker}))await mongoose.connection.dropDatabase();
+ }finally{await mongoose.disconnect();}
+}
+async function main(){
+ if(!fs.existsSync(path.resolve(__dirname,'../../client/dist/index.html')))throw Error('Build the client first');
+ await mongoose.connect(TEST_URI,{dbName:name,serverSelectionTimeoutMS:4000,autoCreate:false,autoIndex:false});
+ const hello=await mongoose.connection.db.admin().command({hello:1});
+ if(hello.setName!=='grsrs'||mongoose.connection.name!==name||(await mongoose.connection.db.listCollections().toArray()).length)throw Error('Unexpected test database');
+ await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
+ for(const model of [Admin,Student,College,Membership,Case]){await model.createCollection();await model.createIndexes();}
+ const college=await College.create({name:'Fictional North Campus',code:'DEMO-NORTH'}),institutionId=String(college._id);
+ // A temporary synthetic-only passphrase is supplied by the test runner,
+ // never returned, stored in source, printed or used by production.
+ const pass=process.env.GRS_FIXTURE_PASSWORD;
+ if(typeof pass!=='string'||pass.length<16||Buffer.byteLength(pass)>72)throw Error('Synthetic fixture credential missing');
+ const hash=await bcrypt.hash(pass,10);
+ const student=await Student.create({name:'Fictional Student',fatherName:'Fictional Parent',email:'fixture-student@example.invalid',gender:'unspecified',password:hash,address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000',collageId:college._id,verifiedEnrollmentAt:new Date()});
+ const staff={};
+ for(const [label,role] of [['triage','Triage'],['resolver','Resolver'],['supervisor','Supervisor'],['institution-admin','InstitutionAdmin'],['auditor','Auditor']]){
+  const account=await Admin.create({email:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);
+  await Membership.create({institutionId:college._id,adminId:account._id,role,active:true,verifiedAt:new Date()});
+ }
+ const service=makeService(createRepository()),auth=(id,role)=>({id,role,sessionVersion:0});
+ const studentAuth=auth(String(student._id),'Student'),triageAuth=auth(staff.triage,'Admin'),resolverAuth=auth(staff.resolver,'Admin');
+ await service.create(studentAuth,institutionId,{title:'Study area Wi-Fi connection',description:'Fictional case for browser verification only.',category:'technology'});
+ const assigned=await service.create(studentAuth,institutionId,{title:'Projector image quality',description:'Synthetic classroom scenario.',category:'facilities'});
+ await service.transition(triageAuth,institutionId,assigned.id,{action:'triage',expectedRevision:0,input:{priority:'high'}});
+ await service.transition(triageAuth,institutionId,assigned.id,{action:'assign',expectedRevision:1,input:{assigneeId:staff.resolver}});
+ const proposed=await service.transition(resolverAuth,institutionId,assigned.id,{action:'start',expectedRevision:2,input:{}});
+ await service.transition(resolverAuth,institutionId,assigned.id,{action:'propose_resolution',expectedRevision:proposed.revision,input:{note:'Synthetic resolution awaiting review.'}});
+ server=require('../index').listen(port,'127.0.0.1',()=>console.log('ISOLATED_UI_FIXTURE_READY'));
+ setTimeout(async()=>{await clean();},10*60*1000).unref();
+}
+process.on('SIGINT',async()=>{await clean();process.exit(0);});process.on('SIGTERM',async()=>{await clean();process.exit(0);});
+main().catch(async()=>{console.error('ISOLATED_UI_FIXTURE_REFUSED');await clean();process.exitCode=1;});

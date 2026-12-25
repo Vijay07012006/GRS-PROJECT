@@ -1,8 +1,13 @@
 const express = require('express');
+const path=require('node:path');
+const fs=require('node:fs');
+const {requireRole}=require('./middleware/auth');
+const {workflowEnabled}=require('./workflow/feature');
 const cors = require('cors');
-const morgan = require('morgan');
+const helmet=require('helmet');
+const {rateLimit}=require('express-rate-limit');
+const mongoose=require('mongoose');
 const dotenv = require('dotenv');
-const connectDB = require('./config/db');
 const adminRoutes = require('./routes/adminRoute');
 const collegeRoutes = require('./routes/collageRoute');
 const complaintRoutes = require('./routes/complaintRoute');
@@ -12,14 +17,27 @@ const forumRoutes = require('./routes/forumRoute');
 const sessionRoutes = require('./routes/sessionRoutes');
 const userLogRoutes = require('./routes/userLogRoute');
 
-dotenv.config();
+dotenv.config({quiet:true});
 
 const app = express();
 
-connectDB();
-
-app.use(express.json());
-app.use(morgan("dev"));
+app.disable('x-powered-by');
+app.use(helmet({
+  contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'"],scriptSrcAttr:["'none'"],styleSrc:["'self'","'unsafe-inline'"],fontSrc:["'self'"],imgSrc:["'self'","data:"],connectSrc:["'self'"],objectSrc:["'none'"],baseUri:["'none'"],frameAncestors:["'none'"],formAction:["'self'"],upgradeInsecureRequests:process.env.NODE_ENV==='production'?[]:null}}
+}));
+// Reject hostile browser origins even for simple requests that can reach the server.
+app.use('/api',(req,res,next)=>{
+  const origin=req.get('origin');
+  if((origin&&origin!==process.env.FRONTEND_URL)||(!['GET','HEAD','OPTIONS'].includes(req.method)&&(!origin||origin!==process.env.FRONTEND_URL)))return res.status(403).json({msg:'Forbidden origin'});
+  if(['POST','PUT','PATCH'].includes(req.method)&&(Number(req.get('content-length'))>0||req.get('transfer-encoding'))&&!req.is('application/json'))return res.status(415).json({msg:'JSON body required'});
+  next();
+});
+app.use(express.json({limit:'64kb'}));
+app.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+if(process.env.TRUST_PROXY==='1')app.set('trust proxy',1);
+const authLimit=rateLimit({windowMs:15*60*1000,limit:8,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}});
+for(const path of ['/api/admin/login','/api/admin/change-password','/api/student/login','/api/student/register','/api/student/change-password'])app.use(path,authLimit);
+app.use('/api',rateLimit({windowMs:60*1000,limit:180,standardHeaders:true,legacyHeaders:false,message:{msg:'Too many requests; try again later'}}));
 
 
 // ✅ CORS - pehle rakho
@@ -32,10 +50,10 @@ const corsOptions = {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error("Not allowed by CORS"));
+      callback(null,false);
     }
   },
-  credentials: true,
+  credentials: false,
 };
 
 
@@ -43,6 +61,23 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 
+app.get('/api/auth/session',requireRole('Admin','Student'),(req,res)=>{
+  res.json({id:req.auth.id,role:req.auth.role,name:req.auth.name||(req.auth.role==='Admin'?'Administrator':'Student'),workflowEnabled:workflowEnabled()});
+});
+if(workflowEnabled()){
+  const {createWorkflowRouter}=require('./routes/workflowRoute');
+  const {makeService}=require('./workflow/service');
+  const {createRepository}=require('./workflow/repository');
+  app.use('/api/v2',createWorkflowRouter(makeService(createRepository())));
+  // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
+  app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
+  app.use('/api/student',(req,res,next)=>{
+    if(req.method==='POST'&&['/login','/logout','/change-password'].includes(req.path))return next();
+    return res.status(404).json({error:'LEGACY_DISABLED'});
+  });
+}else{
+  app.use('/api/v2',(_req,res)=>res.status(404).json({error:'WORKFLOW_DISABLED'}));
+}
 app.use('/api/admin', adminRoutes);
 app.use('/api/college', collegeRoutes);
 app.use('/api/complaint', complaintRoutes);
@@ -52,17 +87,25 @@ app.use('/api/forum', forumRoutes);
 app.use('/api/session', sessionRoutes);
 app.use('/api/user-logs', userLogRoutes);
 
-app.get('/', (req, res) => {
-  res.send('Server running successfully ✅');
-});
+app.get('/api', (_req,res)=>res.json({service:'GRS'}));
+app.get('/health',(_req,res)=>res.status(mongoose.connection.readyState===1?200:503).json({status:mongoose.connection.readyState===1?'ready':'unready'}));
 
+// First-party web deployment. No SPA fallback for API paths or missing assets.
+const dist=path.resolve(__dirname,'../client/dist');
+if(fs.existsSync(path.join(dist,'index.html'))){
+  app.use(express.static(dist,{index:false,fallthrough:true,dotfiles:'ignore',redirect:false,setHeaders:(res,file)=>{
+    if(file.includes(path.sep+'assets'+path.sep))res.set('Cache-Control','public, max-age=31536000, immutable');
+  }}));
+  app.get(['/', '/login','/register','/admin-login','/admin-dashboard','/admin-logout','/student','/student/dashboard','/student/logout','/workflow','/demo'],(_req,res)=>res.sendFile(path.join(dist,'index.html')));
+}
 app.use((req, res) => {
-  res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.url}` });
+  res.status(404).json({ success: false, message: "Route not found" });
 });
 
 app.use((err, req, res, next) => {
-  console.error(err.message);
-  res.status(500).json({ success: false, message: 'Internal Server Error' });
+  console.error("API request failed");
+  const status=err?.status===413?413:err?.status===400?400:500;
+  res.status(status).json({success:false,message:status===500?"Internal Server Error":"Invalid request"});
 });
 
 module.exports = app;

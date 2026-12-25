@@ -1,3 +1,4 @@
+import {signOut} from "../../lib/session";
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -85,11 +86,10 @@ const styles = {
 const AdLogout = () => {
   const navigate = useNavigate();
 
-  const handleConfirmLogout = () => {
-    localStorage.removeItem("adminToken");
-    localStorage.removeItem("adminId");
-    localStorage.removeItem("adminRole");
-    window.location.href = "/admin-login";
+  const handleConfirmLogout = async () => {
+    try {await signOut("Admin");window.location.href="/admin-login";}
+    catch {window.alert("Sign-out could not be confirmed. Please retry.");}
+
   };
 
   const handleCancelLogout = () => {

@@ -5,8 +5,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "nodemon server.js"
+    "test": "node --test test/*.test.js",
+    "dev": "node --watch server.js",
+    "test:integration": "node --test integration/workflow-mongo.test.js"
   },
   "keywords": [],
   "author": "",
@@ -17,10 +18,10 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.1",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.3.3",
-    "morgan": "^1.10.1",
-    "nodemailer": "^8.0.5",
-    "nodemon": "^3.1.14"
+    "morgan": "^1.10.1"
   }
 }

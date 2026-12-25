@@ -1,3 +1,4 @@
+import {apiFetch} from '../../lib/session';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -22,12 +23,8 @@ const AdminLogin = () => {
     setLoading(true);
 
     try {
-      const getApiUrl = () => {
-        const base = import.meta.env.VITE_API_URL || "https://grivance.onrender.com";
-        return base.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-      };
-      const apiBase = getApiUrl();
-      const res = await fetch(`${apiBase}/api/admin/login`, {
+      const apiBase = "";
+      const res = await apiFetch(`${apiBase}/api/admin/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password })
@@ -35,14 +32,11 @@ const AdminLogin = () => {
 
       const json = await res.json();
       if (res.ok) {
-        localStorage.setItem('adminToken', json.token);
-        localStorage.setItem('adminId', json.id);
-        localStorage.setItem('adminRole', 'Admin');
-        navigate('/admin-dashboard');
+        navigate(json.workflowEnabled?'/workflow':'/admin-dashboard');
       } else {
         setError(json.msg || 'Invalid email ya password.');
       }
-    } catch (err) {
+    } catch {
       setError('Server se connect nahi ho pa raha. Dobara try karein.');
     } finally {
       setLoading(false);

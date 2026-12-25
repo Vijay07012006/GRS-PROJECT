@@ -3,10 +3,10 @@ const UserLog = require("../model/userLog");
 // GET all logs (admin ke liye)
 const getLogs = async (req, res) => {
   try {
-    const logs = await UserLog.find().sort({ createdAt: -1 });
+    const logs = await UserLog.find().select("userName userEmail action createdAt").sort({ createdAt: -1 }).limit(500);
     res.json({ msg: "Logs fetched", data: logs });
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Logs fetch nahi hue" });
   }
 };
@@ -19,7 +19,7 @@ const createLog = async (req, res) => {
     await log.save();
     res.json({ msg: "Log saved" });
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Log save nahi hua" });
   }
 };

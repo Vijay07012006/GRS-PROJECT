@@ -1,3 +1,4 @@
+const {requirePermission,ownStudent}=require("../middleware/auth");
 const express = require("express");
 const router = express.Router();
 const {
@@ -10,7 +11,7 @@ const {
 } = require("../Controllers/studentController");
 
 // GET all students
-router.get("/", getStudents);
+router.get("/", requirePermission("student:list"), getStudents);
 
 // REGISTER student
 router.post("/register", registerStudent);
@@ -19,8 +20,8 @@ router.post("/register", registerStudent);
 router.post("/login", loginStudent);
 
 // ✅ NAYE ROUTES
-router.put("/update-profile", updateProfile);
-router.post("/change-password", changePassword);
-router.post("/logout", logoutStudent);
+router.put("/update-profile", requirePermission("profile:update-own"), ownStudent("body","studentId"), updateProfile);
+router.post("/change-password", requirePermission("session:student"), ownStudent("body","studentId"), changePassword);
+router.post("/logout", requirePermission("session:student"), ownStudent("body","userId"), logoutStudent);
 
 module.exports = router;

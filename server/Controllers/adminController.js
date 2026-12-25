@@ -1,104 +1,49 @@
 const Admin = require("../model/Admin");
 const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
-
-// ==========================
-// Register Admin
-// ==========================
-exports.registerAdmin = async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    // Check existing email
-    const exists = await Admin.findOne({ email });
-
-    if (exists) {
-      return res.status(400).json({
-        msg: "Email Already Exists",
-      });
-    }
-
-    // Only one admin allowed
-    const adminCount = await Admin.countDocuments();
-
-    if (adminCount > 0) {
-      return res.status(400).json({
-        msg: "Admin Already Registered",
-      });
-    }
-
-    // Hash password
-    const passwordHash = await bcrypt.hash(password, 10);
-
-    // Create admin
-    const adminReg = new Admin({
-      email,
-      password: passwordHash,
-    });
-
-    await adminReg.save();
-
-    res.json({
-      msg: "Admin Registered Successfully",
-    });
-
-  } catch (err) {
-    console.log(err.message);
-
-    res.status(500).json({
-      msg: "Server Error",
-      error: err.message,
-    });
-  }
-};
+const {workflowEnabled}=require("../workflow/feature");
+const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
+const {signSession,versionFilter}=require("../middleware/auth");
 
 // ==========================
 // Login Admin
 // ==========================
 exports.loginAdmin = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
+    if(typeof email !== "string" || typeof password !== "string" || !email || !password || email.length > 254 || Buffer.byteLength(password) > 72) return res.status(400).json({msg:"Invalid credentials"});
+    if(typeof process.env.JWT_SECRET !== "string" || process.env.JWT_SECRET.length < 32) return res.status(503).json({msg:"Authentication unavailable"});
 
     const admin = await Admin.findOne({ email });
 
-    if (!admin) {
-      return res.status(404).json({
-        msg: "Email Not Matched",
+    if (!admin || admin.disabled===true) {
+      return res.status(401).json({
+        msg: "Invalid credentials",
       });
     }
 
     const isMatch = await bcrypt.compare(password, admin.password);
 
     if (!isMatch) {
-      return res.status(400).json({
-        msg: "Password Not Matched",
+      return res.status(401).json({
+        msg: "Invalid credentials",
       });
     }
 
-    const token = jwt.sign(
-      {
-        id: admin._id,
-        role: "Admin",
-      },
-      process.env.JWT_SECRET,
-      {
-        expiresIn: "1d",
-      }
-    );
+    const token=signSession(admin,"Admin");
 
+    setSessionCookie(res,token,"Admin");
     res.json({
       msg: "Login Successfully",
-      token,
+      workflowEnabled:workflowEnabled(),
       role: "Admin",
       id: admin._id,
     });
 
   } catch (err) {
-    console.log(err);
+    console.error("Admin login failed");
 
     res.status(500).json({
       msg: "Try again later",
-      error: err.message,
     });
   }
 };
@@ -107,14 +52,14 @@ exports.loginAdmin = async (req, res) => {
 // ==========================
 exports.changeAdminPassword = async (req, res) => {
   try {
-    const { oldPassword, newPassword } = req.body;
+    const { oldPassword, newPassword } = req.body ?? {};
 
-    if (!oldPassword || !newPassword) {
-      return res.status(400).json({ msg: "Old aur New password dono required hain" });
+    if (typeof oldPassword !== "string" || !oldPassword || Buffer.byteLength(oldPassword)>72 || typeof newPassword !== "string" || newPassword.length<16 || Buffer.byteLength(newPassword)>72) {
+      return res.status(400).json({ msg: "Use a new password of at least 16 characters (maximum 72 bytes)." });
     }
 
     // ✅ .select("+password") add kiya
-    const admin = await Admin.findOne({}).select("+password");
+    const admin = await Admin.findById(req.adminId).select("+password");
     
     if (!admin) {
       return res.status(404).json({ msg: "Admin nahi mila" });
@@ -125,44 +70,19 @@ exports.changeAdminPassword = async (req, res) => {
       return res.status(400).json({ msg: "Old password galat hai" });
     }
 
-    admin.password = await bcrypt.hash(newPassword, 10);
-    await admin.save();
+    const result=await Admin.findOneAndUpdate({_id:admin._id,password:admin.password,...versionFilter(admin)},{$set:{password:await bcrypt.hash(newPassword,10)},$inc:{sessionVersion:1}},{returnDocument:"after",runValidators:true});
+    if(!result)return res.status(409).json({msg:"Account changed; sign in again"});
 
-    res.json({ msg: "Password successfully update ho gaya!" });
+    clearSessionCookie(res);
+    res.json({ msg: "Password updated. Sign in again." });
 
   } catch (err) {
-    console.log(err.message);
-    res.status(500).json({ msg: "Server Error", error: err.message });
+    console.error("Admin operation failed");
+    res.status(500).json({ msg: "Server Error" });
   }
 };
 
-// ==========================
-// Seed Admin Temporarily
-// ==========================
-exports.seedAdminTemp = async (req, res) => {
-  try {
-    const adminCount = await Admin.countDocuments();
-    if (adminCount > 0) {
-      return res.status(400).json({ msg: "Admin already exists" });
-    }
-
-    const email = "admin@gmail.com";
-    const password = "adminpassword";
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const newAdmin = new Admin({
-      email,
-      password: hashedPassword,
-    });
-
-    await newAdmin.save();
-    res.json({ 
-      msg: "Admin seeded successfully on production!", 
-      email, 
-      password 
-    });
-
-  } catch (err) {
-    res.status(500).json({ msg: "Seeding failed", error: err.message });
-  }
+exports.logoutAdmin=async(req,res)=>{
+ try{await Admin.updateOne({_id:req.auth.id,...versionFilter({sessionVersion:req.auth.sessionVersion})},{$inc:{sessionVersion:1}});clearSessionCookie(res);return res.json({msg:"Signed out"});}
+ catch{return res.status(503).json({msg:"Sign-out could not be confirmed"});}
 };

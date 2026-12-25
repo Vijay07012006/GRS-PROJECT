@@ -103,7 +103,7 @@ const Home = () => {
         borderTop: '1px solid #e2e8f0', marginTop: '20px'
       }}>
         <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0 }}>
-          © Mohd Hasan P G College Jaunpur — Secure Management System
+          © GRS Demo Institution — Secure Management System
         </p>
       </footer>
 

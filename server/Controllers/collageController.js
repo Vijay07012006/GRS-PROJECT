@@ -12,7 +12,7 @@ exports.getAllCollages = async (req, res) => {
     });
 
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
 
     res.status(500).json({
       msg: "collage not fetched",
@@ -40,10 +40,10 @@ exports.addCollage = async (req, res) => {
     });
 
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
 
     res.status(500).json({
-      msg: err.message || "collage not added",
+      msg: "College not added",
     });
   }
 };
@@ -55,8 +55,8 @@ exports.updateCollage = async (req, res) => {
   try {
     const data = await Collage.findByIdAndUpdate(
       req.params.id,
-      req.body,
-      { new: true }
+      Object.fromEntries(['name', 'code', 'location'].filter(key=>typeof req.body?.[key]===(key==="isActive"?"boolean":"string")).map(key=>[key,req.body[key]])),
+      {returnDocument:"after",runValidators:true}
     );
 
     if (!data) {
@@ -71,7 +71,7 @@ exports.updateCollage = async (req, res) => {
     });
 
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
 
     res.status(500).json({
       msg: "collage not updated",
@@ -97,7 +97,7 @@ exports.deleteCollage = async (req, res) => {
     });
 
   } catch (err) {
-    console.log(err);
+    console.warn("Operation failed");
 
     res.status(500).json({
       msg: "collage not delete",

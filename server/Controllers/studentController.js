@@ -2,28 +2,33 @@
 const Student = require("../model/student");
 const UserLog = require("../model/userLog");
 const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
+const {workflowEnabled}=require("../workflow/feature");
+const {setSessionCookie,clearSessionCookie}=require("../middleware/sessionCookie");
+const {signSession,versionFilter}=require("../middleware/auth");
 
 // GET all students
 const getStudents = async (req, res) => {
     try {
-        const data = await Student.find().select('-password');
+        const data = await Student.find().select('name course email mobile gender collageId sessionId createdAt').limit(500);
         res.json({ msg: "Student fetched", data });
     } catch (err) {
-        res.status(500).json({ msg: "Fetch nahi hua", error: err.message });
+        res.status(500).json({ msg: "Fetch nahi hua" });
     }
 };
 
 // REGISTER
 const registerStudent = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        if(process.env.PUBLIC_REGISTRATION_ENABLED!=="true")return res.status(503).json({msg:"Enrollment is disabled; contact the institution."});
+        const { email, password } = req.body ?? {};
+        if(typeof email!=="string"||typeof password!=="string"||!email||email.length>254||password.length<12||Buffer.byteLength(password)>72||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({msg:"Valid email and a password of at least 12 characters required"});
 
         if (!email || !password) {
             return res.status(400).json({ msg: "All fields required" });
         }
 
-        const exist = await Student.findOne({ email });
+        const normalizedEmail=email.trim().toLowerCase();
+        const exist = await Student.findOne({ email:normalizedEmail });
         if (exist) {
             return res.status(400).json({ msg: "Email already exists" });
         }
@@ -31,7 +36,8 @@ const registerStudent = async (req, res) => {
         const hashedPassword = await bcrypt.hash(password, 10);
 
         const student = new Student({
-            ...req.body,
+            ...Object.fromEntries(["name","fatherName","email","gender","address","mobile","dob","sessionId","pincode","course","collageId","picture"].filter(key=>typeof req.body[key]==="string").map(key=>[key,req.body[key]])),
+            email:normalizedEmail,
             password: hashedPassword,
         });
 
@@ -51,26 +57,24 @@ const registerStudent = async (req, res) => {
 // LOGIN
 const loginStudent = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password } = req.body ?? {};
+        if(typeof email!=="string"||typeof password!=="string"||!email||email.length>254||!password||Buffer.byteLength(password)>72)return res.status(400).json({msg:"Invalid credentials"});
 
         const student = await Student.findOne({
             $or: [{ email }, { mobile: email }]
         });
 
-        if (!student) {
-            return res.status(404).json({ msg: "User nahi mila" });
+        if (!student || student.disabled===true) {
+            return res.status(401).json({ msg: "Invalid credentials" });
         }
 
         const isMatch = await bcrypt.compare(password, student.password);
         if (!isMatch) {
-            return res.status(400).json({ msg: "Password galat hai" });
+            return res.status(401).json({ msg: "Invalid credentials" });
         }
 
-        const token = jwt.sign(
-            { id: student._id, role: "Student" },
-            process.env.JWT_SECRET,
-            { expiresIn: "1d" }
-        );
+        if(typeof process.env.JWT_SECRET!=="string"||process.env.JWT_SECRET.length<32)return res.status(503).json({msg:"Authentication unavailable"});
+        const token=signSession(student,"Student");
 
         // Log save karo
         try {
@@ -79,15 +83,16 @@ const loginStudent = async (req, res) => {
                 userName: student.name,
                 userEmail: student.email,
                 action: "login",
-                ipAddress: req.headers['x-forwarded-for'] || req.socket.remoteAddress || "unknown"
+                ipAddress: req.ip || "unknown"
             });
         } catch (logErr) {
-            console.log("Log save nahi hua:", logErr.message);
+            console.log("Audit event unavailable");
         }
 
+        setSessionCookie(res,token,"Student");
         res.json({ 
-            msg: "Login successful", 
-            token,
+            msg: "Login successful",
+            workflowEnabled:workflowEnabled(),
             studentId: student._id,
             name: student.name,
             email: student.email
@@ -101,13 +106,13 @@ const loginStudent = async (req, res) => {
 const updateProfile = async (req, res) => {
     try {
         const { studentId, name } = req.body;
-        if (!studentId || !name) {
+        if (!studentId || typeof name!=="string" || !name.trim() || name.length>120) {
             return res.status(400).json({ msg: "studentId aur name required hai" });
         }
         await Student.findByIdAndUpdate(studentId, { name });
         res.json({ msg: "Profile updated successfully" });
     } catch (err) {
-        res.status(500).json({ msg: "Profile update nahi ho saka", error: err.message });
+        res.status(500).json({ msg: "Profile update nahi ho saka" });
     }
 };
 
@@ -115,7 +120,7 @@ const updateProfile = async (req, res) => {
 const changePassword = async (req, res) => {
     try {
         const { studentId, oldPassword, newPassword } = req.body;
-        if (!studentId || !oldPassword || !newPassword) {
+        if (!studentId || typeof oldPassword!=="string"||Buffer.byteLength(oldPassword)>72||typeof newPassword!=="string"||newPassword.length<12||Buffer.byteLength(newPassword)>72) {
             return res.status(400).json({ msg: "Sab fields required hain" });
         }
         const student = await Student.findById(studentId);
@@ -126,18 +131,22 @@ const changePassword = async (req, res) => {
         if (!isMatch) {
             return res.status(400).json({ msg: "Purana password galat hai" });
         }
-        student.password = await bcrypt.hash(newPassword, 10);
-        await student.save();
+        const updated=await Student.findOneAndUpdate({_id:student._id,password:student.password,...versionFilter(student)},{$set:{password:await bcrypt.hash(newPassword,10)},$inc:{sessionVersion:1}},{returnDocument:"after",runValidators:true});
+        if(!updated)return res.status(409).json({msg:"Account changed; sign in again"});
+        clearSessionCookie(res);
         res.json({ msg: "Password changed successfully" });
     } catch (err) {
-        res.status(500).json({ msg: "Password change nahi ho saka", error: err.message });
+        res.status(500).json({ msg: "Password change nahi ho saka" });
     }
 };
 
 // LOGOUT
 const logoutStudent = async (req, res) => {
     try {
-        const { userId, userName, userEmail } = req.body;
+        const userId=req.auth.id;
+        const student=await Student.findOneAndUpdate({_id:userId,...versionFilter({sessionVersion:req.auth.sessionVersion})},{$inc:{sessionVersion:1}},{returnDocument:"after"});
+        if(!student)return res.status(404).json({msg:"Student not found"});
+        const userName=student.name,userEmail=student.email;
         if (userId) {
             try {
                 await UserLog.create({
@@ -145,15 +154,16 @@ const logoutStudent = async (req, res) => {
                     userName: userName || "Student",
                     userEmail: userEmail || "",
                     action: "logout",
-                    ipAddress: req.headers['x-forwarded-for'] || req.socket.remoteAddress || "unknown"
+                    ipAddress: req.ip || "unknown"
                 });
             } catch (logErr) {
-                console.log("Logout log save nahi hua:", logErr.message);
+                console.log("Audit event unavailable");
             }
         }
+        clearSessionCookie(res);
         res.json({ msg: "Logout successful" });
     } catch (err) {
-        res.status(500).json({ msg: "Logout failed", error: err.message });
+        res.status(500).json({ msg: "Logout failed" });
     }
 };
 

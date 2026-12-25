@@ -12,10 +12,9 @@ const getStudentComplaints = async (req, res) => {
         res.json({ msg: "Fetched", data });
 
     } catch (err) {
-        console.log(err);
+        console.warn("Operation failed");
         res.status(500).json({
-            msg: "Error fetching student complaints",
-            error: err.message
+            msg: "Error fetching student complaints"
         });
     }
 };
@@ -40,14 +39,14 @@ const addComplaint = async (req, res) => {
     try {
         const { complaintType, complaintText, studentId } = req.body;
 
-        if (!complaintText || !studentId) {
+        if (typeof complaintText!=="string"||!complaintText.trim()||complaintText.length>5000||!studentId||complaintType!=null&&!/^[a-f0-9]{24}$/i.test(String(complaintType))) {
             return res.status(400).json({ msg: "complaintText aur studentId required hai" });
         }
 
         const data = new Complaint({
             complaintType: complaintType || null,
             complaintText,
-            studentId
+            studentId:req.auth.id
         });
 
         await data.save();
@@ -56,8 +55,8 @@ const addComplaint = async (req, res) => {
         res.json({ msg: "Complaint added successfully", data });
 
     } catch (err) {
-        console.error("POST /complaint error:", err.message);
-        res.status(500).json({ msg: "Complaint not added", error: err.message });
+        console.warn("Operation failed");
+        res.status(500).json({ msg: "Complaint not added" });
     }
 };
 
@@ -66,10 +65,11 @@ const updateComplaint = async (req, res) => {
     try {
         const { status, adminResponse } = req.body;
 
+        if(!["pending","in-progress","closed","rejected","resolved"].includes(status)||typeof adminResponse!=="string"||adminResponse.length>5000)return res.status(400).json({msg:"Invalid complaint update"});
         const updated = await Complaint.findByIdAndUpdate(
             req.params.id,
             { status, adminResponse },
-            { new: true }
+            {returnDocument:"after",runValidators:true}
         );
 
         if (!updated) {
@@ -79,7 +79,7 @@ const updateComplaint = async (req, res) => {
         res.json({ msg: "Complaint updated successfully", data: updated });
 
     } catch (err) {
-        console.log(err.message);
+        console.warn("Operation failed");
         res.status(500).json({ msg: "Update failed" });
     }
 };
@@ -94,7 +94,7 @@ const deleteComplaint = async (req, res) => {
         res.json({ msg: "Complaint deleted successfully" });
 
     } catch (err) {
-        res.status(500).json({ msg: "Complaint not deleted", error: err.message });
+        res.status(500).json({ msg: "Complaint not deleted" });
     }
 };
 

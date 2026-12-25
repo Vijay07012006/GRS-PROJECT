@@ -1,3 +1,5 @@
+const {catalogBody}=require("../middleware/catalogValidation");
+const {validObjectId,requirePermission}=require("../middleware/auth");
 
 const express = require("express");
 const routes = express.Router();
@@ -12,12 +14,12 @@ const {
 routes.get("/", getSessions);
 
 // POST add session
-routes.post("/", createSession);
+routes.post("/", requirePermission("catalog:manage"), catalogBody("session","create"), createSession);
 
 // PATCH update session
-routes.patch("/:id", updateSession);
+routes.patch("/:id", requirePermission("catalog:manage"), validObjectId("id"), catalogBody("session","update"), updateSession);
 
 // DELETE session
-routes.delete("/:id", deleteSession);
+routes.delete("/:id", requirePermission("catalog:manage"), validObjectId("id"), deleteSession);
 
 module.exports = routes;

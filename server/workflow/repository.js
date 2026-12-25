@@ -1,0 +1,99 @@
+const mongoose=require('mongoose');
+const Admin=require('../model/Admin');
+const Student=require('../model/student');
+const College=require('../model/collage');
+const Membership=require('../model/WorkflowMembership');
+const Case=require('../model/WorkflowCase');
+const {PolicyError,roles}=require('./policy');
+const now=()=>new Date();
+const active={disabled:{$ne:true}};
+const sessionMatch=version=>version===0?{$or:[{sessionVersion:0},{sessionVersion:{$exists:false}}]}:{sessionVersion:version};
+const validDate=value=>value instanceof Date&&Number.isFinite(value.valueOf())&&value<=now();
+const norm=row=>({...row,_id:String(row._id),institutionId:String(row.institutionId),studentId:String(row.studentId),assigneeId:row.assigneeId?String(row.assigneeId):null});
+function deny(code='FORBIDDEN'){throw new PolicyError(code);}
+function createRepository(models={Admin,Student,College,Membership,Case},connection=mongoose.connection){
+ async function transaction(work){
+  const session=await connection.startSession();
+  try{
+   let result;
+   await session.withTransaction(async()=>{result=await work(session);},{readConcern:{level:'snapshot'},writeConcern:{w:'majority'},readPreference:'primary',maxCommitTimeMS:5000});
+   return result;
+  }finally{await session.endSession();}
+ }
+ async function checkActor(auth,institutionId,session,write=false){
+  if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
+  const college=await models.College.exists({_id:institutionId}).session(session);
+  if(!college)deny();
+  if(auth.role==='Student'){
+   const filter={_id:auth.id,collageId:institutionId,...active,...sessionMatch(auth.sessionVersion),verifiedEnrollmentAt:{$type:'date',$lte:now()}};
+   const row=write?await models.Student.findOneAndUpdate(filter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id verifiedEnrollmentAt'):await models.Student.findOne(filter).select('_id verifiedEnrollmentAt').session(session).lean();
+   if(!row||!validDate(row.verifiedEnrollmentAt))deny();
+   return {id:auth.id,institutionId,role:'Student',verified:true};
+  }
+  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion)};
+  const account=write?await models.Admin.findOneAndUpdate(accountFilter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id'):await models.Admin.findOne(accountFilter).select('_id').session(session).lean();
+  if(!account)deny();
+  const membershipFilter={adminId:auth.id,institutionId,active:true,verifiedAt:{$type:'date',$lte:now()}};
+  const membership=write?await models.Membership.findOneAndUpdate(membershipFilter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}):await models.Membership.findOne(membershipFilter).session(session).lean();
+  if(!membership||!validDate(membership.verifiedAt)||!roles.includes(membership.role)||membership.role==='Student')deny();
+  return {id:auth.id,institutionId,role:membership.role,verified:true};
+ }
+ async function contexts(auth,session){
+  if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
+  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion)};
+  if(auth.role==='Student'){
+   const row=await models.Student.findOne({...accountFilter,verifiedEnrollmentAt:{$type:'date',$lte:now()}}).select('collageId verifiedEnrollmentAt').session(session).lean();
+   if(!row||!row.collageId||!validDate(row.verifiedEnrollmentAt))return [];
+   const college=await models.College.findOne({_id:row.collageId}).select('name').session(session).lean();
+   return college?[{institutionId:String(college._id),name:college.name,role:'Student'}]:[];
+  }
+  if(!await models.Admin.findOne(accountFilter).select('_id').session(session).lean())deny();
+  const memberships=await models.Membership.find({adminId:auth.id,active:true,verifiedAt:{$type:'date',$lte:now()}}).select('institutionId role verifiedAt').sort({institutionId:1}).limit(25).session(session).lean();
+  const valid=memberships.filter(m=>validDate(m.verifiedAt)&&m.institutionId&&roles.includes(m.role)&&m.role!=='Student');
+  const colleges=await models.College.find({_id:{$in:valid.map(m=>m.institutionId)}}).select('name').session(session).lean();
+  const names=new Map(colleges.map(row=>[String(row._id),row.name]));
+  return valid.filter(m=>names.has(String(m.institutionId))).map(m=>({institutionId:String(m.institutionId),name:names.get(String(m.institutionId)),role:m.role}));
+ }
+ async function resolverOptions(institutionId,session){
+  const memberships=await models.Membership.find({institutionId,role:'Resolver',active:true,verifiedAt:{$type:'date',$lte:now()}}).select('adminId verifiedAt').sort({adminId:1}).limit(50).session(session).lean();
+  const ids=memberships.filter(m=>validDate(m.verifiedAt)&&m.adminId).map(m=>m.adminId);
+  const accounts=await models.Admin.find({_id:{$in:ids},...active}).select('_id').session(session).lean();
+  return accounts.map(a=>({id:String(a._id),label:'Resolution officer · '+String(a._id).slice(-6).toUpperCase()}));
+ }
+ async function listAudit(filter,limit,before,session){
+  if(before)filter={...filter,_id:{$lt:before}};
+  const rows=await models.Case.find(filter).select('_id state revision updatedAt').sort({_id:-1}).limit(limit).session(session).lean();
+  return rows.map(row=>({id:String(row._id),state:row.state,revision:row.revision,updatedAt:row.updatedAt}));
+ }
+ async function resolver(id,institutionId,session){
+  // Both rows are touched transactionally. Concurrent membership/account
+  // revocation conflicts with the assignment and forces a re-evaluation.
+  const account=await models.Admin.findOneAndUpdate({_id:id,...active},{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id');
+  const membership=await models.Membership.findOneAndUpdate({adminId:id,institutionId,role:'Resolver',active:true,verifiedAt:{$type:'date',$lte:now()}},{$inc:{workflowFence:1}},{session,returnDocument:"after"});
+  if(!account||!membership||!validDate(membership.verifiedAt))deny('INVALID_ASSIGNEE');
+  return {id,institutionId,role:'Resolver',verified:true};
+ }
+ async function list(filter,limit,before,session){
+  if(before)filter={...filter,_id:{$lt:before}};
+  const rows=await models.Case.find(filter).select('_id institutionId studentId assigneeId title category priority state revision slaStartedAt dueAt escalatedAt createdAt updatedAt').sort({_id:-1}).limit(limit).session(session).lean();
+  return rows.map(norm);
+ }
+ async function read(filter,session){
+  const row=await models.Case.findOne(filter).session(session).lean();return row?norm(row):null;
+ }
+ async function create(data,session){
+  const [row]=await models.Case.create([data],{session});return norm(row.toObject());
+ }
+ async function transition(plan,session){
+  const eventIndex=plan.event.revision;
+  const filter={...plan.filter,['events.'+(eventIndex-1)]:{$exists:true},['events.'+eventIndex]:{$exists:false}};
+  const row=await models.Case.findOneAndUpdate(filter,{$set:plan.patch,$inc:{revision:1},$push:{events:{...plan.event,at:now()}}},{returnDocument:"after",runValidators:true,session}).lean();
+  return row?norm(row):null;
+ }
+ async function audit(filter,session){
+  const row=await models.Case.findOne(filter).select('_id revision events.kind events.actorRole events.from events.to events.revision events.at').session(session).lean();
+  return row?{id:String(row._id),revision:row.revision,events:row.events}:null;
+ }
+ return {transaction,checkActor,contexts,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
+}
+module.exports={createRepository};

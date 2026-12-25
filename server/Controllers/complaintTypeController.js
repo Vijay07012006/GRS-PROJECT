@@ -20,7 +20,7 @@ const createComplaintType = async (req, res) => {
     res.status(201).json({ msg: "Complaint type created", data: newType });
 
   } catch (err) {
-    console.error("createComplaintType error:", err.message);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Server error" });
   }
 };
@@ -29,10 +29,9 @@ const createComplaintType = async (req, res) => {
 const getComplaintTypes = async (req, res) => {
   try {
     const types = await ComplaintType.find({});
-    console.log("DB se types:", types);
     res.status(200).json({ msg: "Complaint types fetched", data: types });
   } catch (err) {
-    console.error(err);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Server error" });
   }
 };
@@ -41,11 +40,12 @@ const getComplaintTypes = async (req, res) => {
 const updateComplaintType = async (req, res) => {
   try {
     const updated = await ComplaintType.findByIdAndUpdate(
-      req.params.id, req.body, { new: true }
+      req.params.id, Object.fromEntries(['name', 'description', 'isActive'].filter(key=>typeof req.body?.[key]===(key==="isActive"?"boolean":"string")).map(key=>[key,req.body[key]])), {returnDocument:"after",runValidators:true}
     );
+    if(!updated)return res.status(404).json({msg:"Complaint type not found"});
     res.json({ msg: "Complaint type updated", data: updated });
   } catch (err) {
-    console.error(err);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Complaint type not updated" });
   }
 };
@@ -53,10 +53,10 @@ const updateComplaintType = async (req, res) => {
 // DELETE ✅
 const deleteComplaintType = async (req, res) => {
   try {
-    await ComplaintType.findByIdAndDelete(req.params.id);
+    if(!await ComplaintType.findByIdAndDelete(req.params.id))return res.status(404).json({msg:"Complaint type not found"});
     res.json({ msg: "Complaint type deleted" });
   } catch (err) {
-    console.error(err);
+    console.warn("Operation failed");
     res.status(500).json({ msg: "Complaint type not deleted" });
   }
 };

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import {getIdentity} from '../../lib/session';
 
 const styles = {
   pageWrapper: {
@@ -68,7 +69,7 @@ const AddComplaint = () => {
   useEffect(() => {
     const fetchComplaintTypes = async () => {
       try {
-        const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/complaint-type`);
+        const res = await axios.get(`/api/complaint-type`);
         setComplaintTypes(res.data.data || res.data); // apne response structure ke hisaab se
       } catch (err) {
         console.error('Complaint types fetch error:', err);
@@ -85,7 +86,7 @@ const AddComplaint = () => {
     }));
   };
 
-  // ✅ Step 3: Submit handler — student ID localStorage se lo
+  // Submit using display identity obtained from the verified session.
   const handleSubmit = async (e) => {
     e.preventDefault();
     setMessage({ type: '', text: '' });
@@ -99,26 +100,24 @@ const AddComplaint = () => {
     try {
       setLoading(true);
 
-      const student = JSON.parse(localStorage.getItem('student')); // ya jahan aap store karte ho
-      const token = localStorage.getItem('token');
+      const studentId = getIdentity()?.id;
 
       const payload = {
   complaintText: formData.description,  // ✅ 'description' ko 'complaintText' naam do
   complaintType: formData.complaintType,
-  studentId: student._id,              // ✅ 'student' ko 'studentId' karo
+  studentId,              // ✅ 'student' ko 'studentId' karo
 };
 
       await axios.post(
-        `${import.meta.env.VITE_API_URL}/api/complaint`,
-        payload,
-        { headers: { Authorization: `Bearer ${token}` } }
+        `/api/complaint`,
+        payload
       );
 
       setMessage({ type: 'success', text: 'Complaint successfully submit ho gayi! ✅' });
       setFormData({ subject: '', complaintType: '', description: '' }); // form reset
 
     } catch (err) {
-      console.error('Submit error:', err);
+
       setMessage({ type: 'error', text: err.response?.data?.message || 'Kuch galat hua, dobara try karo.' });
     } finally {
       setLoading(false);

@@ -22,3 +22,5 @@ root.render(
     <App />
   </StrictMode>
 );
+// Remove legacy client-stored credentials and profile hints, never write new ones.
+for (const key of ["token","studentId","studentName","isLoggedIn","adminToken","adminId","adminRole"]) {try{localStorage.removeItem(key);sessionStorage.removeItem(key);}catch{/* Storage may be blocked by privacy settings. */}}

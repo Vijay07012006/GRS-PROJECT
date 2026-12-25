@@ -1,0 +1,16 @@
+.git
+.github
+.githooks
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/coverage
+**/*.log
+server/test
+server/integration
+client/test
