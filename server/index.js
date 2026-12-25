@@ -68,7 +68,12 @@ if(workflowEnabled()){
   const {createWorkflowRouter}=require('./routes/workflowRoute');
   const {makeService}=require('./workflow/service');
   const {createRepository}=require('./workflow/repository');
-  app.use('/api/v2',createWorkflowRouter(makeService(createRepository())));
+  const repository=createRepository();
+  const {createInstitutionRouter}=require('./routes/institutionRoute');
+  const {createInstitutionService}=require('./institution/service');
+  const {createInstitutionRepository}=require('./institution/repository');
+  app.use('/api/v2',createInstitutionRouter(createInstitutionService(createInstitutionRepository(repository))));
+  app.use('/api/v2',createWorkflowRouter(makeService(repository)));
   // The isolated v2 pilot must not coexist with unscoped legacy reads/writes.
   app.use(['/api/college','/api/complaint','/api/complaint-type','/api/forum','/api/session','/api/user-logs'],(_req,res)=>res.status(404).json({error:'LEGACY_DISABLED'}));
   app.use('/api/student',(req,res,next)=>{

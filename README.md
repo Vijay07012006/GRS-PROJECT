@@ -82,6 +82,7 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 
 - [Case workflow & API](docs/CASE_WORKFLOW.md)
 - [Role and access model](docs/ROLE_MODEL.md)
+- [Institution administration](docs/INSTITUTION_ADMINISTRATION.md)
 - [Security and operator guidance](docs/SECURITY.md)
 - [Engineering checks and delivery](docs/DEVOPS.md)
 - [Release checklist](docs/SHOWCASE_READINESS.md)

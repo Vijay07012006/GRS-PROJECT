@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import Workspace from './Workspace';
+import InstitutionPanel from './InstitutionPanel';
 import {canShowTransitionReceipt} from './presentation';
 import {apiFetch,getIdentity,signOut} from '../lib/session';
 
@@ -52,7 +53,7 @@ export default function WorkflowPage(){
   catch(e){setError(e.message);if(e.status===403||e.status===404||e.status===401)setDetail(null);return false;}
   finally{setBusy(false);}
  };
- return <Workspace identity={identity} contexts={contexts.map(c=>({id:c.institutionId,name:c.name}))} scope={scope} role={role} rows={rows} detail={detail} resolvers={resolvers} error={error} loading={loading} busy={busy} nextCursor={nextCursor}
+ return <Workspace adminPanel={role==='InstitutionAdmin'&&!loading&&!error?<InstitutionPanel key={scope} scope={scope}/>:null} identity={identity} contexts={contexts.map(c=>({id:c.institutionId,name:c.name}))} scope={scope} role={role} rows={rows} detail={detail} resolvers={resolvers} error={error} loading={loading} busy={busy} nextCursor={nextCursor}
   onScope={value=>{clear();setScope(value);setError('');setLoading(true);}} onRefresh={()=>{setDetail(null);if(role)load();else loadContexts();}} onNext={()=>{setDetail(null);load(nextCursor);}} onSelect={select}
   onCreate={body=>mutate(()=>request(base+'/cases',json(body)))} onTransition={(id,expectedRevision,action,input)=>mutate(()=>request(base+'/cases/'+encodeURIComponent(id)+'/transitions',json({action,expectedRevision,input})))}
   onSignOut={async()=>{setBusy(true);try{await signOut(identity?.role,identity?.id);clear();navigate('/',{replace:true});}catch(e){setError(e.message);}finally{setBusy(false);}}}/>;
