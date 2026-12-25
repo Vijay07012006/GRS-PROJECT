@@ -21,7 +21,7 @@ const actors={
  [ids.auditor]:{role:'Auditor',institutionId:ids.institution},
  [ids.institutionAdmin]:{role:'InstitutionAdmin',institutionId:ids.institution}
 };
-const stored=[];
+const stored=[],evidence=[];
 const match=(row,filter)=>Object.entries(filter).every(([key,v])=>key==='$and'?v.every(f=>match(row,f)):typeof v==='object'&&v!==null?(v.$in?v.$in.includes(row[key]):v.$lt!==undefined?row[key]<v.$lt:v.$regex!==undefined?new RegExp(v.$regex).test(row[key]||''):false):v===null?row[key]==null:row[key]===v);
 const repo={
  transaction:async fn=>fn('synthetic-session'),
@@ -41,6 +41,9 @@ const repo={
  list:async(filter,limit,before)=>stored.filter(r=>match(r,filter)&&(!before||r._id<before)).sort((a,b)=>b._id.localeCompare(a._id)).slice(0,limit),
  read:async filter=>stored.find(r=>match(r,filter))??null,
  transition:async plan=>{const row=stored.find(r=>match(r,plan.filter));if(!row)return null;Object.assign(row,plan.patch);row.events.push({...plan.event,at:new Date(0)});row.revision++;return row;},
+ listEvidence:async(org,caseId)=>evidence.filter(e=>e.institutionId===org&&e.caseId===caseId),
+ readEvidence:async(org,caseId,id)=>evidence.find(e=>e.institutionId===org&&e.caseId===caseId&&e._id===id)||null,
+ addEvidence:async(filter,plan)=>{const row=stored.find(r=>match(r,filter));if(!row)return null;row.evidenceCount=plan.count+1;row.revision++;row.events.push({...plan.event,at:new Date(0)});evidence.push({...plan.data,_id:'7'.repeat(24),createdAt:new Date(0)});return row;},
  audit:async filter=>{const row=stored.find(r=>match(r,filter));return row?{id:row._id,revision:row.revision,events:row.events}:null;}
 };
 test('isolated authenticated HTTP lifecycle: six roles and cross-institution/case guards',async()=>{
@@ -106,6 +109,13 @@ test('isolated authenticated HTTP lifecycle: six roles and cross-institution/cas
   assert.equal((await action(ids.student,'reopen',8,{note:'Still unresolved'})).status,200);
   assert.equal(stored.find(x=>x._id===ids.case).assigneeId,null);
   assert.equal((await api(ids.resolver,'/cases/'+ids.case)).status,404);
+  const ep='/cases/'+ids.case+'/evidence',attachment={expectedRevision:9,filename:'synthetic.txt',text:'Fictional evidence'};
+  assert.equal((await api(ids.triage,ep,'POST',attachment)).status,403);
+  assert.equal((await api(ids.student,ep,'POST',{...attachment,filename:'x.txt\n'})).status,400);
+  assert.equal((await api(ids.student,ep,'POST',attachment)).status,201);
+  const files=await(await api(ids.student,ep)).json();assert.equal(files.items.length,1);assert.equal(files.items[0].text,undefined);
+  const download=await api(ids.student,ep+'/'+files.items[0].id);assert.equal(download.status,200);assert.equal(download.headers.get('content-disposition'),'attachment; filename="synthetic.txt"');assert.match(download.headers.get('content-type'),/^text\/plain/);assert.equal(download.headers.get('x-content-type-options'),'nosniff');assert.match(download.headers.get('cache-control'),/no-store/);assert.equal(await download.text(),attachment.text);
+  assert.equal((await api(ids.otherStudent,ep+'/'+files.items[0].id)).status,404);assert.equal((await api(ids.auditor,ep+'/'+files.items[0].id)).status,403);
   delete actors[ids.triage];assert.equal((await api(ids.triage,'/cases')).status,403);
  }finally{await new Promise(r=>server.close(r));Admin.findById=oldAdmin;Student.findById=oldStudent;for(const k of Object.keys(process.env))if(!(k in previous))delete process.env[k];Object.assign(process.env,previous);}
 });

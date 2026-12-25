@@ -1,3 +1,4 @@
+import EvidencePanel from './EvidencePanel';
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
 import {availableActions,categories,caseRef,dateLabel,dateTimeLabel,labelState,roleDescriptions,roleLabels,summarize,slaLabels} from './presentation';
@@ -32,7 +33,7 @@ function TransitionForm({detail,role,resolvers,onTransition,busy}){
 function Timeline({events,audit}){
  return <ol className="grs-timeline">{[...(events||[])].reverse().map((e,i)=><li key={e.revision??i}><span className="grs-timeline-dot"/><div><strong>{String(e.kind).replaceAll('_',' ')}</strong><p>{roleLabels[e.actorRole]||'Authorized actor'} · {dateLabel(e.at)} · revision {e.revision}</p>{!audit&&e.note&&<p className="grs-note">{e.note}</p>}</div></li>)}</ol>;
 }
-export default function Workspace({demo=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset,adminPanel,serverFilters,departments=[],departmentContext,departmentCursor,onMoreDepartments,onApplyFilters}){
+export default function Workspace({demo=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset,adminPanel,serverFilters,departments=[],departmentContext,departmentCursor,onMoreDepartments,onApplyFilters,onEvidenceUpload}){
  const [search,setSearch]=useState(''),[status,setStatus]=useState('all'),[creating,setCreating]=useState(false),[priority,setPriority]=useState(''),[department,setDepartment]=useState('');
  const legalRole=Object.hasOwn(roleLabels,role)?role:null;
  const audit=role==='Auditor';
@@ -72,6 +73,7 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
       {!audit&&detail.feedback&&<div className="grs-muted-box"><strong>Case feedback: {detail.feedback.rating}/5</strong>{detail.feedback.note&&<p>{detail.feedback.note}</p>}</div>}
       {!audit&&detail.notificationPreview&&<div className="grs-preview"><small>NOTIFICATION PREVIEW · NOT SENT</small><strong>{detail.notificationPreview.audience}</strong><p>{detail.notificationPreview.message}</p></div>}
 
+      {!audit&&!demo&&onEvidenceUpload&&<EvidencePanel key={scope+':'+detail.id+':'+detail.revision+':'+role} scope={scope} detail={detail} role={role} busy={busy} onUpload={onEvidenceUpload}/>}
       {!audit&&<TransitionForm key={detail.id+':'+detail.revision+':'+role} detail={detail} role={role} resolvers={resolvers} onTransition={onTransition} busy={busy}/>}
       <h3>{audit?'Redacted event history':'Case timeline'}</h3><Timeline events={detail.events} audit={audit}/></>:<div className="grs-blank"><span className="grs-blank-icon">◎</span><h3>Select a case</h3><p>Open a record to view case details, permitted actions and its event history.</p></div>}
      </section>

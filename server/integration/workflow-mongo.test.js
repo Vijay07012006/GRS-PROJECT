@@ -14,6 +14,7 @@ const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model
 const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
 const StudentSecurityEvent=require('../model/StudentSecurityEvent');
 const InstitutionSlaPolicy=require('../model/InstitutionSlaPolicy');
+const CaseEvidence=require('../model/CaseEvidence');
 const {createSlaPolicyService}=require('../institution/sla-policy-service'),{createSlaPolicyRepository}=require('../institution/sla-policy-repository');
 const {createStudentEnrollmentService}=require('../identity/student-enrollment-service'),{createStudentEnrollmentRepository}=require('../identity/student-enrollment-repository');
 const {createHash}=require('node:crypto');
@@ -43,7 +44,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent,StudentSecurityEvent,InstitutionSlaPolicy,CaseEvidence]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const baseCampus=id(),baseDept=id(),otherCampus=id(),otherDept=id();
@@ -87,6 +88,28 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   const urgentCase=await service.transition(triageAuth,org,customCase.id,{action:'triage',expectedRevision:0,input:{priority:'urgent'}});assert.equal(urgentCase.slaTargetHours,4);const customStored=await Case.findById(customCase.id).lean();assert.equal(customStored.dueAt.valueOf()-customStored.slaStartedAt.valueOf(),4*60*60*1000);
   const hist=await slaPolicy.history(auditorAuth,org,{limit:'1'});assert.equal(hist.items[0].version,2);assert.equal(hist.items[0].actorId,undefined);assert.equal((await slaPolicy.history(auditorAuth,org,{before:hist.nextCursor})).items[0].version,1);
 
+  const evidenceCase=await service.create(studentAuth,org,{...body,title:'Synthetic evidence case'});
+  const attachment={expectedRevision:0,filename:'fixture.txt',text:'Synthetic evidence only'};
+  const evidenceRace=await Promise.allSettled([service.addEvidence(studentAuth,org,evidenceCase.id,attachment),service.addEvidence(studentAuth,org,evidenceCase.id,attachment)]);
+  assert.equal(evidenceRace.filter(x=>x.status==='fulfilled').length,1);
+  const evidenceList=await service.listEvidence(studentAuth,org,evidenceCase.id);assert.equal(evidenceList.items.length,1);
+  assert.equal(evidenceList.items[0].text,undefined);assert.equal(evidenceList.items[0].uploaderId,undefined);
+  const evidenceId=evidenceList.items[0].id;
+  assert.deepEqual(await service.downloadEvidence(studentAuth,org,evidenceCase.id,evidenceId),{filename:attachment.filename,text:attachment.text});
+  await assert.rejects(service.downloadEvidence(auditorAuth,org,evidenceCase.id,evidenceId),/FORBIDDEN/);
+  await assert.rejects(service.downloadEvidence(auth(institutionAdmin,'Admin'),org,evidenceCase.id,evidenceId),/FORBIDDEN/);
+  await assert.rejects(service.downloadEvidence(auth(otherStudent,'Student'),otherOrg,evidenceCase.id,evidenceId),/NOT_FOUND/);
+  await assert.rejects(service.downloadEvidence(studentAuth,org,c.id,evidenceId),/NOT_FOUND/);
+  await assert.rejects(service.addEvidence(triageAuth,org,evidenceCase.id,{...attachment,expectedRevision:1}),/FORBIDDEN/);
+  const evidenceAudit=await service.audit(auditorAuth,org,evidenceCase.id);
+  assert.equal(evidenceAudit.events[1].kind,'evidence_added');assert.equal(evidenceAudit.events[1].filename,undefined);
+  for(let r=1;r<5;r++)await service.addEvidence(studentAuth,org,evidenceCase.id,{...attachment,expectedRevision:r});
+  await assert.rejects(service.addEvidence(studentAuth,org,evidenceCase.id,{...attachment,expectedRevision:5}),/EVIDENCE_LIMIT/);
+  await service.transition(triageAuth,org,evidenceCase.id,{action:'triage',expectedRevision:5,input:{priority:'normal'}});
+  await service.transition(triageAuth,org,evidenceCase.id,{action:'assign',expectedRevision:6,input:{assigneeId:resolver}});
+  await assert.rejects(service.listEvidence(triageAuth,org,evidenceCase.id),/NOT_FOUND/);
+  assert.equal((await service.listEvidence(resolverAuth,org,evidenceCase.id)).items.length,5);
+  assert.equal(await CaseEvidence.countDocuments({caseId:evidenceCase.id}),5);
   await Case.updateOne({_id:overdue.id,institutionId:org},{$set:{dueAt:new Date(Date.now()-60000)}});
   const escalated=await service.transition(supervisorAuth,org,overdue.id,{action:'escalate',expectedRevision:0,input:{note:'Synthetic escalation'}});
   assert.equal(escalated.slaState,'escalated');
@@ -120,6 +143,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   assert.equal(audit.events.length,7);assert(audit.events.every(x=>x.note===undefined&&x.actorId===undefined));
   await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{active:false}});
   await assert.rejects(service.read(resolverAuth,org,c.id),/FORBIDDEN/);
+  await assert.rejects(service.downloadEvidence(resolverAuth,org,evidenceCase.id,evidenceId),/FORBIDDEN/);
   await transition(studentAuth,'reopen',6,{note:'Synthetic follow-up'});
   await transition(triageAuth,'triage',7,{priority:'normal'});
   await assert.rejects(transition(triageAuth,'assign',8,{assigneeId:resolver}),/INVALID_ASSIGNEE/);

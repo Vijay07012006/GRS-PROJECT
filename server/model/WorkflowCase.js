@@ -28,6 +28,7 @@ const schema=new mongoose.Schema({
  dueAt:{type:Date,required:true},
  escalatedAt:{type:Date,default:null},
  feedback:{type:new mongoose.Schema({rating:{type:Number,min:1,max:5,validate:Number.isSafeInteger,required:true},note:{type:String,maxlength:2000,default:''},submittedAt:{type:Date,required:true}},{_id:false,strict:'throw'}),default:null},
+ evidenceCount:{type:Number,min:0,max:5,default:0,validate:Number.isSafeInteger},
  revision:{type:Number,default:0,min:0,max:MAX_CASE_EVENTS-1,validate:Number.isSafeInteger},
  events:{type:[event],required:true,validate:x=>Array.isArray(x)&&x.length>=1&&x.length<=MAX_CASE_EVENTS}
 },{timestamps:true,strict:'throw',autoCreate:false,autoIndex:false});

@@ -5,6 +5,8 @@ const College=require('../model/collage');
 const Unit=require('../model/InstitutionUnit');
 const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
+const Evidence=require('../model/CaseEvidence');
+const {MAX_EVIDENCE}=require('./evidence');
 const {PolicyError,roles}=require('./policy');
 const {managedFilter}=require('../identity/policy');
 const {currentPolicy}=require('../institution/sla-policy-repository');
@@ -14,7 +16,7 @@ const sessionMatch=version=>version===0?{$or:[{sessionVersion:0},{sessionVersion
 const validDate=value=>value instanceof Date&&Number.isFinite(value.valueOf())&&value<=now();
 const norm=row=>({...row,_id:String(row._id),institutionId:String(row.institutionId),studentId:String(row.studentId),assigneeId:row.assigneeId?String(row.assigneeId):null});
 function deny(code='FORBIDDEN'){throw new PolicyError(code);}
-function createRepository(models={Admin,Student,College,Membership,Case,Unit},connection=mongoose.connection){
+function createRepository(models={Admin,Student,College,Membership,Case,Unit,Evidence},connection=mongoose.connection){
  async function transaction(work){
   const session=await connection.startSession();
   try{
@@ -103,10 +105,33 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit},co
   const row=await models.Case.findOneAndUpdate(filter,{$set:plan.patch,$inc:{revision:1},$push:{events:{...plan.event,at:now()}}},{returnDocument:"after",runValidators:true,session}).lean();
   return row?norm(row):null;
  }
+ async function evidenceReady(){
+  const indexes=await models.Evidence.collection.indexes();
+  if(!indexes.some(x=>x.unique===true&&!x.sparse&&!x.partialFilterExpression&&JSON.stringify(x.key)===JSON.stringify({institutionId:1,caseId:1,ordinal:1})))throw Error('Evidence storage not provisioned');
+ }
+ async function listEvidence(institutionId,caseId,session){
+  await evidenceReady();
+  return models.Evidence.find({institutionId,caseId}).select('_id ordinal filename byteLength createdAt').sort({ordinal:1}).limit(MAX_EVIDENCE+1).maxTimeMS(2500).session(session).lean();
+ }
+ async function readEvidence(institutionId,caseId,evidenceId,session){
+  await evidenceReady();
+  return models.Evidence.findOne({institutionId,caseId,_id:evidenceId}).select('filename byteLength +text +sha256').session(session).lean();
+ }
+ async function addEvidence(filter,plan,session){
+  await evidenceReady();
+  const rows=await listEvidence(plan.data.institutionId,plan.data.caseId,session);
+  if(rows.length!==plan.count||rows.some((r,i)=>r.ordinal!==i+1))throw Error('Evidence count mismatch');
+  const n=plan.event.revision;
+  const guard={...filter,['events.'+(n-1)]:{$exists:true},['events.'+n]:{$exists:false},...(plan.count===0?{$or:[{evidenceCount:0},{evidenceCount:{$exists:false}}]}:{evidenceCount:plan.count})};
+  const row=await models.Case.findOneAndUpdate(guard,{$inc:{revision:1,evidenceCount:1},$push:{events:{...plan.event,at:now()}}},{returnDocument:'after',runValidators:true,session}).lean();
+  if(!row)return null;
+  try{await models.Evidence.create([plan.data],{session});}catch(e){if(e?.code===11000)deny('CONFLICT');throw e;}
+  return norm(row);
+ }
  async function audit(filter,session){
   const row=await models.Case.findOne(filter).select('_id revision events.kind events.actorRole events.from events.to events.revision events.at').session(session).lean();
   return row?{id:String(row._id),revision:row.revision,events:row.events}:null;
  }
- return {transaction,checkActor,contexts,slaPolicy:currentPolicy,departments,resolverOptions,listAudit,resolver,list,read,create,transition,audit};
+ return {transaction,checkActor,contexts,slaPolicy:currentPolicy,departments,resolverOptions,listAudit,resolver,list,read,create,transition,listEvidence,readEvidence,addEvidence,audit};
 }
 module.exports={createRepository};

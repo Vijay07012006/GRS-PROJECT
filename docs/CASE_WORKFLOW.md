@@ -71,3 +71,5 @@ Cloud execution lacked a dedicated MongoDB instance. A subsequent Windows Docker
 - Approval requires evidence of a proposal from a different actor even if the same account changes role. Missing proposal evidence fails closed.
 - A student may submit one rating (1–5) and optional comment per resolved cycle. Feedback content is projected only to the owner and supervisor; auditors receive event metadata only.
 - Notification previews contain generic audience and text, not personal records or credentials. All previews are explicitly marked not sent; there is no mail provider or background delivery configured.
+
+Private text evidence pilot: see [Evidence handling](CASE_EVIDENCE.md) for trust boundaries and release prerequisites.

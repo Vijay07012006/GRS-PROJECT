@@ -1,3 +1,4 @@
+const {validateEvidence,planEvidence,evidenceCount,metadata,verifyDownload}=require('./evidence');
 const {caseFilter,planTransition,auditFilter,redactedEvent,PolicyError}=require('./policy');
 const {deadline,slaState,notificationPreview,snapshotHours}=require('./sla');
 const {parseCaseQuery,intersect,normalizeTitle}=require('./query');
@@ -14,7 +15,7 @@ function caseDTO(row,role,detail=false){
  dto.slaPolicyVersion=row.slaPolicyVersion??null;dto.slaTargetHours=snapshotHours(row)[row.priority]??null;
  dto.department=row.departmentId?{id:String(row.departmentId),code:row.departmentCode,name:row.departmentName}:null;
  if(role==='Supervisor'||role==='Triage')dto.assigneeId=row.assigneeId;
- if(detail){dto.description=row.description;dto.events=(row.events||[]).map(e=>({...redactedEvent(e),...(typeof e.note==='string'?{note:e.note}:{})}));dto.notificationPreview=notificationPreview(row.events?.at(-1));if(['Student','Supervisor'].includes(role))dto.feedback=row.feedback?{rating:row.feedback.rating,note:row.feedback.note,submittedAt:row.feedback.submittedAt}:null;}
+ if(detail){dto.evidenceCount=evidenceCount(row);dto.description=row.description;dto.events=(row.events||[]).map(e=>({...redactedEvent(e),...(typeof e.note==='string'?{note:e.note}:{})}));dto.notificationPreview=notificationPreview(row.events?.at(-1));if(['Student','Supervisor'].includes(role))dto.feedback=row.feedback?{rating:row.feedback.rating,note:row.feedback.note,submittedAt:row.feedback.submittedAt}:null;}
  return dto;
 }
 function makeService(repo){
@@ -97,6 +98,31 @@ function makeService(repo){
    return caseDTO(updated,actor.role,true);
   });
  }
+ async function listEvidence(auth,institutionId,caseId){
+  validIds(institutionId,caseId);
+  return scoped(auth,institutionId,false,async(actor,s)=>{
+   const row=await repo.read(caseFilter(actor,caseId),s);if(!row)fail('NOT_FOUND');
+   const rows=await repo.listEvidence(institutionId,caseId,s);
+   if(rows.length!==evidenceCount(row)||rows.some((r,i)=>r.ordinal!==i+1))throw Error('Evidence count mismatch');
+   return {items:rows.map(metadata)};
+  });
+ }
+ async function addEvidence(auth,institutionId,caseId,body){
+  validIds(institutionId,caseId);const payload=validateEvidence(body);
+  return scoped(auth,institutionId,true,async(actor,s)=>{
+   const filter=caseFilter(actor,caseId),row=await repo.read(filter,s);if(!row)fail('NOT_FOUND');
+   const plan=planEvidence(actor,row,payload),updated=await repo.addEvidence({...filter,state:row.state,revision:row.revision},plan,s);
+   if(!updated)fail('CONFLICT');return caseDTO(updated,actor.role,true);
+  });
+ }
+ async function downloadEvidence(auth,institutionId,caseId,evidenceId){
+  validIds(institutionId,caseId);if(!id(evidenceId))fail('INVALID_ID');
+  return scoped(auth,institutionId,false,async(actor,s)=>{
+   const row=await repo.read(caseFilter(actor,caseId),s);if(!row)fail('NOT_FOUND');
+   const attachment=await repo.readEvidence(institutionId,caseId,evidenceId,s);if(!attachment)fail('NOT_FOUND');
+   return verifyDownload(attachment);
+  });
+ }
  async function audit(auth,institutionId,caseId){
   validIds(institutionId,caseId);
   return scoped(auth,institutionId,false,async(actor,s)=>{
@@ -104,6 +130,6 @@ function makeService(repo){
    if(!row)fail('NOT_FOUND');return {id:row.id,revision:row.revision,events:(row.events||[]).map(redactedEvent)};
   });
  }
- return {contexts,context,departments,resolverOptions,listAudit,list,read,create,transition,audit};
+ return {contexts,context,departments,resolverOptions,listAudit,list,read,create,transition,listEvidence,addEvidence,downloadEvidence,audit};
 }
 module.exports={makeService};
