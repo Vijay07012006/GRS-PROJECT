@@ -9,6 +9,7 @@ Object.assign(process.env,{NODE_ENV:'test',JWT_SECRET:crypto.randomBytes(32).toS
 const Admin=require('../model/Admin'),Student=require('../model/student'),College=require('../model/collage'),Membership=require('../model/WorkflowMembership'),Case=require('../model/WorkflowCase');
 const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
 const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
+const ProvisionEvent=require('../model/IdentityProvisionEvent');
 const {makeService}=require('../workflow/service'),{createRepository}=require('../workflow/repository');
 let server,owned=false,stopping=false;
 async function clean(){
@@ -24,7 +25,7 @@ async function main(){
  const hello=await mongoose.connection.db.admin().command({hello:1});
  if(hello.setName!=='grsrs'||mongoose.connection.name!==name||(await mongoose.connection.db.listCollections().toArray()).length)throw Error('Unexpected test database');
  await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
- for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent]){await model.createCollection();await model.createIndexes();}
+ for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent]){await model.createCollection();await model.createIndexes();}
  const college=await College.create({name:'Fictional North Campus',code:'DEMO-NORTH'}),institutionId=String(college._id);
  // A temporary synthetic-only passphrase is supplied by the test runner,
  // never returned, stored in source, printed or used by production.
@@ -34,11 +35,11 @@ async function main(){
  const student=await Student.create({name:'Fictional Student',fatherName:'Fictional Parent',email:'fixture-student@example.invalid',gender:'unspecified',password:hash,address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000',collageId:college._id,verifiedEnrollmentAt:new Date()});
  const staff={};
  for(const [label,role] of [['triage','Triage'],['resolver','Resolver'],['supervisor','Supervisor'],['institution-admin','InstitutionAdmin'],['auditor','Auditor']]){
-  const account=await Admin.create({email:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);
+  const account=await Admin.create({email:'fixture-'+label+'@example.invalid',loginKey:'fixture-'+label+'@example.invalid',password:hash});staff[label]=String(account._id);
   await Membership.create({institutionId:college._id,adminId:account._id,role,active:true,verifiedAt:new Date()});
  }
  await Owner.create({institutionId:college._id,adminId:staff['institution-admin'],active:true,verifiedAt:new Date()});
- await Admin.create({email:'fixture-unassigned-staff@example.invalid',password:hash});
+ await Admin.create({email:'fixture-unassigned-staff@example.invalid',loginKey:'fixture-unassigned-staff@example.invalid',password:hash});
  const service=makeService(createRepository()),auth=(id,role)=>({id,role,sessionVersion:0});
  const studentAuth=auth(String(student._id),'Student'),triageAuth=auth(staff.triage,'Admin'),resolverAuth=auth(staff.resolver,'Admin');
  await service.create(studentAuth,institutionId,{title:'Study area Wi-Fi connection',description:'Fictional case for browser verification only.',category:'technology'});

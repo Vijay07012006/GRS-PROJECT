@@ -2,6 +2,7 @@
 const path=require("path");
 
 async function seed({env,db,Admin,bcrypt}) {
+  if(env.GRS_WORKFLOW_ENABLED==='true')throw Error('Legacy bootstrap is disabled for the isolated workflow');
   const {MONGO_URI,ADMIN_BOOTSTRAP_EMAIL,ADMIN_BOOTSTRAP_PASSWORD,ADMIN_BOOTSTRAP_CONFIRMATION}=env;
   if(ADMIN_BOOTSTRAP_CONFIRMATION!=="CREATE_INITIAL_ADMIN_ONLY"||typeof MONGO_URI!=="string"||!MONGO_URI||
      typeof ADMIN_BOOTSTRAP_EMAIL!=="string"||ADMIN_BOOTSTRAP_EMAIL.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ADMIN_BOOTSTRAP_EMAIL)||

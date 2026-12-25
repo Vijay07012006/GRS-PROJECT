@@ -5,6 +5,7 @@ const College=require('../model/collage');
 const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const {PolicyError,roles}=require('./policy');
+const {managedFilter}=require('../identity/policy');
 const now=()=>new Date();
 const active={disabled:{$ne:true}};
 const sessionMatch=version=>version===0?{$or:[{sessionVersion:0},{sessionVersion:{$exists:false}}]}:{sessionVersion:version};
@@ -30,7 +31,7 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
    if(!row||!validDate(row.verifiedEnrollmentAt))deny();
    return {id:auth.id,institutionId,role:'Student',verified:true};
   }
-  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion)};
+  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion),...(auth.role==='Admin'?managedFilter:{})};
   const account=write?await models.Admin.findOneAndUpdate(accountFilter,{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id'):await models.Admin.findOne(accountFilter).select('_id').session(session).lean();
   if(!account)deny();
   const membershipFilter={adminId:auth.id,institutionId,active:true,verifiedAt:{$type:'date',$lte:now()}};
@@ -40,7 +41,7 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
  }
  async function contexts(auth,session){
   if(!auth||!['Student','Admin'].includes(auth.role)||!Number.isSafeInteger(auth.sessionVersion)||auth.sessionVersion<0)deny();
-  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion)};
+  const accountFilter={_id:auth.id,...active,...sessionMatch(auth.sessionVersion),...(auth.role==='Admin'?managedFilter:{})};
   if(auth.role==='Student'){
    const row=await models.Student.findOne({...accountFilter,verifiedEnrollmentAt:{$type:'date',$lte:now()}}).select('collageId verifiedEnrollmentAt').session(session).lean();
    if(!row||!row.collageId||!validDate(row.verifiedEnrollmentAt))return [];
@@ -57,7 +58,7 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
  async function resolverOptions(institutionId,session){
   const memberships=await models.Membership.find({institutionId,role:'Resolver',active:true,verifiedAt:{$type:'date',$lte:now()}}).select('adminId verifiedAt').sort({adminId:1}).limit(50).session(session).lean();
   const ids=memberships.filter(m=>validDate(m.verifiedAt)&&m.adminId).map(m=>m.adminId);
-  const accounts=await models.Admin.find({_id:{$in:ids},...active}).select('_id').session(session).lean();
+  const accounts=await models.Admin.find({_id:{$in:ids},...active,...managedFilter}).select('_id').session(session).lean();
   return accounts.map(a=>({id:String(a._id),label:'Resolution officer · '+String(a._id).slice(-6).toUpperCase()}));
  }
  async function listAudit(filter,limit,before,session){
@@ -68,7 +69,7 @@ function createRepository(models={Admin,Student,College,Membership,Case},connect
  async function resolver(id,institutionId,session){
   // Both rows are touched transactionally. Concurrent membership/account
   // revocation conflicts with the assignment and forces a re-evaluation.
-  const account=await models.Admin.findOneAndUpdate({_id:id,...active},{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id');
+  const account=await models.Admin.findOneAndUpdate({_id:id,...active,...managedFilter},{$inc:{workflowFence:1}},{session,returnDocument:"after"}).select('_id');
   const membership=await models.Membership.findOneAndUpdate({adminId:id,institutionId,role:'Resolver',active:true,verifiedAt:{$type:'date',$lte:now()}},{$inc:{workflowFence:1}},{session,returnDocument:"after"});
   if(!account||!membership||!validDate(membership.verifiedAt))deny('INVALID_ASSIGNEE');
   return {id,institutionId,role:'Resolver',verified:true};

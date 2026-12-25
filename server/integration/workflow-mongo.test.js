@@ -9,6 +9,8 @@ const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
 const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
+const ProvisionEvent=require('../model/IdentityProvisionEvent');
+const {createIdentityService}=require('../identity/service'),{createIdentityRepository}=require('../identity/repository'),{runOperator}=require('../identity/operator');
 const {createMembershipService}=require('../institution/membership-service'),{createMembershipRepository}=require('../institution/membership-repository');
 const {createInstitutionService}=require('../institution/service'),{createInstitutionRepository}=require('../institution/repository');
 const {makeService}=require('../workflow/service');
@@ -32,13 +34,13 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
   await Student.insertMany([student(owner,org),student(otherStudent,otherOrg),student(unverified,org,false)]);
   const memberships=[[triage,'Triage',org],[resolver,'Resolver',org],[supervisor,'Supervisor',org],[auditor,'Auditor',org],[otherResolver,'Resolver',otherOrg],[institutionAdmin,'InstitutionAdmin',org]];
-  await Admin.insertMany(memberships.map(([id])=>({_id:id,email:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
+  await Admin.insertMany(memberships.map(([id])=>({_id:id,email:id+'@example.invalid',loginKey:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
   await Membership.insertMany(memberships.map(([adminId,role,institutionId])=>({adminId,role,institutionId,active:true,verifiedAt:new Date()})));
   const service=makeService(createRepository());
   const studentAuth=auth(owner,'Student'),triageAuth=auth(triage,'Admin'),resolverAuth=auth(resolver,'Admin'),supervisorAuth=auth(supervisor,'Admin'),auditorAuth=auth(auditor,'Admin');
@@ -122,7 +124,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   // Governance requires both a verified InstitutionAdmin membership and the
   // separately bootstrapped owner grant. Only pre-provisioned test identities are used.
   const staffA=id(),staffB=id(),ordinaryAdmin=id();
-  await Admin.insertMany([staffA,staffB,ordinaryAdmin].map(id=>({_id:id,email:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
+  await Admin.insertMany([staffA,staffB,ordinaryAdmin].map(id=>({_id:id,email:id+'@example.invalid',loginKey:id+'@example.invalid',password:randomBytes(32).toString('hex')})));
   await Membership.create({institutionId:org,adminId:ordinaryAdmin,role:'InstitutionAdmin',active:true,verifiedAt:new Date()});
   await Owner.create({institutionId:org,adminId:institutionAdmin,active:true,verifiedAt:new Date()});
   const governance=createMembershipService(createMembershipRepository());
@@ -167,6 +169,27 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   const ownerRevoked=await governance.issue(ownerAuth,org,{targetAccountId:staffB,role:'Auditor'});
   await Owner.updateOne({institutionId:org},{$set:{active:false}});await assert.rejects(governance.accept(auth(staffB,'Admin'),{token:ownerRevoked.token}),/INVITE_UNAVAILABLE/);
   const governanceAudit=await governance.events(auditorAuth,org,{});assert(governanceAudit.items.every(x=>x.actorId===undefined&&x.targetAdminId===undefined&&x.tokenHash===undefined));assert(governanceAudit.items.some(x=>x.kind==='membership_revoked'));
+  // Initial-owner and managed login provisioning exercise the real operator
+  // guard, marked isolated DB, canonical unique index and transactional audit.
+  const provision=createIdentityService(createIdentityRepository());
+  const op=(mode,input)=>runOperator({config:{mode,name,marker},connection:mongoose.connection,service:provision,input});
+  const createdOrg=await op('create-institution',{name:'Synthetic operator institution',code:'OP-SYNTH'});
+  assert.equal(createdOrg.status,'created');assert.equal((await op('create-institution',{name:'Synthetic operator institution',code:'OP-SYNTH'})).status,'already_exists');
+  const password=randomBytes(24).toString('base64url');
+  const managed=await op('provision-staff',{email:'Managed.Owner@EXAMPLE.INVALID',password});assert.equal(managed.status,'created');
+  const storedManaged=await Admin.findById(managed.accountId).lean();assert.equal(storedManaged.loginKey,'managed.owner@example.invalid');assert.notEqual(storedManaged.password,password);
+  assert.equal((await op('provision-staff',{email:'managed.owner@example.invalid',password:randomBytes(24).toString('base64url')})).status,'already_exists');assert.equal((await Admin.findById(managed.accountId).lean()).password,storedManaged.password);
+  const g=await op('bootstrap-owner',{institutionId:createdOrg.institutionId,accountId:managed.accountId});assert.equal(g.status,'created');assert.equal((await op('bootstrap-owner',{institutionId:createdOrg.institutionId,accountId:managed.accountId})).status,'already_exists');
+  const otherManaged=await op('provision-staff',{email:'secondary@example.invalid',password:randomBytes(24).toString('base64url')});await assert.rejects(op('bootstrap-owner',{institutionId:createdOrg.institutionId,accountId:otherManaged.accountId}),/OWNER_EXISTS/);
+  await Admin.create({email:'Legacy.Collision@EXAMPLE.INVALID',password:randomBytes(32).toString('hex')});await assert.rejects(op('provision-staff',{email:'legacy.collision@example.invalid',password:randomBytes(24).toString('base64url')}),/LEGACY_IDENTITY_CONFLICT/);
+  assert.equal(await ProvisionEvent.countDocuments(),4);assert.equal((await service.contexts(auth(managed.accountId,'Admin'))).items[0].role,'InstitutionAdmin');
+  const loginEnv={...process.env};let loginHttp;
+  try{
+   Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});delete require.cache[require.resolve('../index')];loginHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>loginHttp.once('listening',r));
+   const endpoint='http://127.0.0.1:'+loginHttp.address().port+'/api/admin/login';const login=(email,password)=>fetch(endpoint,{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+   const ok=await login('MANAGED.OWNER@Example.Invalid',password);assert.equal(ok.status,200);assert(ok.headers.get('set-cookie').includes('HttpOnly'));assert.equal((await ok.json()).id,managed.accountId);
+   const bad=await login('managed.owner@example.invalid',randomBytes(24).toString('base64url'));assert.equal(bad.status,401);
+  }finally{if(loginHttp)await new Promise(r=>loginHttp.close(r));for(const k of Object.keys(process.env))if(!(k in loginEnv))delete process.env[k];Object.assign(process.env,loginEnv);}
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 
