@@ -42,7 +42,7 @@ async function publicChecks(){
   stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
   stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
   stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
-  stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected pilot|Sign in/i}).count(),0);
+  stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected (?:pilot|workspace)|Sign in/i}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
 }
@@ -92,6 +92,7 @@ async function protectedChecks(pass){
    await page.getByPlaceholder(student?'Enter your password':'Enter password',{exact:true}).fill(pass);
    await page.getByRole('button',{name:student?'Sign In to Portal':'Admin Login',exact:true}).click();
    await page.waitForURL('**/workflow');await waitVisible(page.getByLabel('Verified institution'));await page.getByLabel('Verified institution').locator('option:checked').filter({hasText:'Fictional North Campus'}).waitFor({state:'attached',timeout:15000});assert.match(await page.getByLabel('Verified institution').locator('option:checked').innerText(),/Fictional North Campus/);
+   await waitVisible(page.getByText('Staging environment',{exact:true}));assert.equal(await page.getByRole('link',{name:/Explore public demo/i}).count(),0);assert.equal(await page.getByText('Authenticated pilot',{exact:true}).count(),0);assert.equal(await page.getByText('PRIVATE PILOT',{exact:true}).count(),0);
    const cookies=await context.cookies();assert(cookies.some(c=>c.name==='grs_dev_session'&&c.httpOnly&&c.sameSite==='Strict'));assert.equal(await page.evaluate(()=>document.cookie.includes('grs_dev_session')),false);
    if(role==='InstitutionAdmin'){
     await waitVisible(page.getByRole('heading',{name:'Institution administration'}));assert.equal(await page.locator('.grs-list button').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
