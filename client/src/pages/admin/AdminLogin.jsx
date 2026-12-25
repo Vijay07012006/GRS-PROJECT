@@ -10,6 +10,7 @@ const AdminLogin = () => {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [mfa,setMfa]=useState(null),[code,setCode]=useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -32,7 +33,8 @@ const AdminLogin = () => {
 
       const json = await res.json();
       if (res.ok) {
-        navigate(json.workflowEnabled?'/workflow':'/admin-dashboard');
+        if(json.mfaRequired===true){setMfa(json);setPassword('');setCode('');}
+        else navigate(json.workflowEnabled?'/workflow':'/admin-dashboard');
       } else {
         setError(json.msg || 'Invalid email ya password.');
       }
@@ -42,6 +44,9 @@ const AdminLogin = () => {
       setLoading(false);
     }
   };
+
+  const confirmMfa=async e=>{e.preventDefault();if(!mfa||!/^\d{6}$/.test(code)||loading)return;setLoading(true);setError('');const entered=code;setCode('');try{const res=await apiFetch('/api/v2/mfa/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:mfa.challenge,code:entered})});const json=await res.json().catch(()=>null);if(res.ok&&json?.workflowEnabled===true){setMfa(null);navigate('/workflow',{replace:true});}else setError(json?.msg||'Verification could not be confirmed. Restart sign-in if the challenge expired.');}catch{setError('Verification could not be confirmed. Restart sign-in if needed.');}finally{setLoading(false);}};
+  const restartMfa=()=>{setMfa(null);setCode('');setPassword('');setError('');};
 
   return (
     <div className="login-screen">
@@ -134,10 +139,17 @@ const AdminLogin = () => {
       `}</style>
 
       <div className="login-box">
-        <h2>Admin Portal</h2>
-        <p>Login to manage your dashboard</p>
+        <h2>{mfa?mfa.enrollmentRequired?'Set up multifactor sign-in':'Verify authenticator code':'Admin Portal'}</h2>
+        <p>{mfa?'Your password was accepted. Complete the second factor before entering the workspace.':'Login to manage your dashboard'}</p>
 
-        <form onSubmit={handleSubmit}>
+        {mfa?<form onSubmit={confirmMfa}>
+          {error&&<div className="error-banner" role="alert">{error}</div>}
+          {mfa.enrollmentRequired&&<div className="input-container"><label>Private authenticator setup key</label><input readOnly value={mfa.setupKey||''} autoComplete="off" spellCheck={false}/><p style={{fontSize:12,textAlign:'left',margin:'8px 0'}}>In your authenticator app, add a time-based account manually using this key, 6 digits and 30-second interval. Keep it private; do not screenshot or share it. Enrollment is confirmed only when a valid code is entered.</p></div>}
+          <div className="input-container"><label htmlFor="mfa-code">6-digit authenticator code</label><input id="mfa-code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,''))}/></div>
+          <p style={{fontSize:12}}>Challenge expires at {new Date(mfa.expiresAt).toLocaleTimeString()}. Five failed attempts lock it.</p>
+          <button type="submit" disabled={loading||!/^\d{6}$/.test(code)} className="submit-btn">{loading?'Verifying…':'Verify and sign in'}</button>
+          <button type="button" disabled={loading} className="toggle-btn" onClick={restartMfa}>Restart sign-in</button>
+        </form>:<form onSubmit={handleSubmit}>
           {error && <div className="error-banner">{error}</div>}
 
           <div className="input-container">
@@ -170,8 +182,8 @@ const AdminLogin = () => {
           <button type="submit" className="submit-btn">
             {loading ? "Loading..." : "Admin Login"}
           </button>
-        </form>
-        <p style={{marginTop:16,marginBottom:0}}><Link to="/recover-staff">Staff recovery (isolated pilot)</Link></p>
+        </form>}
+        {!mfa&&<p style={{marginTop:16,marginBottom:0}}><Link to="/recover-staff">Staff recovery (isolated pilot)</Link></p>}
       </div>
     </div>
   );

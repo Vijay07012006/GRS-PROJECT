@@ -11,6 +11,9 @@ const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../mode
 const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
 const ProvisionEvent=require('../model/IdentityProvisionEvent');
 const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
+const MfaChallenge=require('../model/StaffMfaChallenge'),MfaEvent=require('../model/StaffMfaEvent');
+const {createHash}=require('node:crypto');
+const {totp,decryptSecret,encodeBase32}=require('../identity/mfa-crypto');
 const {createRecoveryService}=require('../identity/recovery-service'),{createRecoveryRepository}=require('../identity/recovery-repository');
 const {createIdentityService}=require('../identity/service'),{createIdentityRepository}=require('../identity/repository'),{runOperator}=require('../identity/operator');
 const {createMembershipService}=require('../institution/membership-service'),{createMembershipRepository}=require('../institution/membership-repository');
@@ -36,7 +39,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent,MfaChallenge,MfaEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
@@ -207,6 +210,27 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    const recoveryAudit=await RecoveryEvent.find({accountId:managed.accountId}).lean();assert.equal(recoveryAudit.filter(x=>x.kind==='consumed').length,1);assert(recoveryAudit.every(x=>x.password===undefined&&x.tokenHash===undefined));
 
   }finally{if(loginHttp)await new Promise(r=>loginHttp.close(r));for(const k of Object.keys(process.env))if(!(k in loginEnv))delete process.env[k];Object.assign(process.env,loginEnv);}
+  // Actual mandatory-MFA HTTP flow on a separately provisioned synthetic account.
+  const mfaPassword=randomBytes(24).toString('base64url'),mfaEmail='mfa-staff@example.invalid',mfaStaff=await op('provision-staff',{email:mfaEmail,password:mfaPassword});
+  const key=randomBytes(32),mfaEnv={...process.env};let mfaHttp;
+  try{
+   Object.assign(process.env,{NODE_ENV:'test',GRS_WORKFLOW_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'false',GRS_REQUIRE_STAFF_MFA:'true',GRS_MFA_ENCRYPTION_KEY:key.toString('base64url'),JWT_SECRET:randomBytes(32).toString('hex'),FRONTEND_URL:'http://127.0.0.1:43198'});delete require.cache[require.resolve('../index')];mfaHttp=require('../index').listen(0,'127.0.0.1');await new Promise(r=>mfaHttp.once('listening',r));
+   const {signSession}=require('../middleware/auth'),base='http://127.0.0.1:'+mfaHttp.address().port;
+   const post=(path,body)=>fetch(base+path,{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify(body)});
+   const signIn=p=>post('/api/admin/login',{email:mfaEmail,password:p});const confirm=(challenge,code)=>post('/api/v2/mfa/confirm',{challenge,code});
+   const preMfa='grs_dev_session='+signSession({_id:mfaStaff.accountId,sessionVersion:0},'Admin');assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:preMfa}})).status,401);
+   const initial=await signIn(mfaPassword);assert.equal(initial.status,202);assert.match(initial.headers.get('set-cookie'),/Expires=Thu, 01 Jan 1970/);const enrollment=await initial.json();assert.equal(enrollment.enrollmentRequired,true);assert.match(enrollment.setupKey,/^[A-Z2-7]{32}$/);
+   const tokenHash=createHash('sha256').update(enrollment.challenge).digest('hex'),challengeDoc=await MfaChallenge.findOne({tokenHash}).select('+enrollmentCipher +tokenHash').lean();const secret=decryptSecret(challengeDoc.enrollmentCipher,key,mfaStaff.accountId);assert.equal(encodeBase32(secret),enrollment.setupKey);assert.equal(challengeDoc.challenge,undefined);
+   const initialStep=Math.floor(Date.now()/30000),firstCode=totp(secret,initialStep);const competing=await Promise.all([confirm(enrollment.challenge,firstCode),confirm(enrollment.challenge,firstCode)]);assert.equal(competing.filter(r=>r.status===200).length,1);assert.equal(competing.filter(r=>r.status===401).length,1);
+   const cookie=competing.find(r=>r.status===200).headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:cookie}})).status,200);assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:preMfa}})).status,401);
+   const enrolled=await Admin.findById(mfaStaff.accountId).select('+mfaCipher').lean();assert.equal(enrolled.mfaEnabled,true);assert.equal(enrolled.sessionVersion,1);assert.notEqual(enrolled.mfaCipher,enrollment.setupKey);assert.equal((await MfaChallenge.findById(challengeDoc._id).select('+enrollmentCipher').lean()).enrollmentCipher,undefined);
+   const again=await signIn(mfaPassword);assert.equal(again.status,202);const verify=await again.json();assert.equal(verify.enrollmentRequired,false);assert.equal(verify.setupKey,undefined);assert.equal((await confirm(verify.challenge,firstCode)).status,401);
+   const nextStep=Math.max(enrolled.mfaLastStep+1,Math.floor(Date.now()/30000));const allowed=await confirm(verify.challenge,totp(secret,nextStep));assert.equal(allowed.status,200);const nextCookie=allowed.headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:nextCookie}})).status,200);
+   // Recovery changes only the password/session version, not the authenticator.
+   const recovery=createRecoveryService(createRecoveryRepository()),issued=await recovery.issue({accountId:mfaStaff.accountId});const newPassword=randomBytes(24).toString('base64url');await recovery.reset({email:mfaEmail,token:issued.token,newPassword});const recovered=await Admin.findById(mfaStaff.accountId).select('+mfaCipher').lean();assert.equal(recovered.mfaEnabled,true);assert.equal(recovered.mfaCipher,enrolled.mfaCipher);assert.equal(recovered.sessionVersion,2);assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:nextCookie}})).status,401);
+   process.env.GRS_REQUIRE_STAFF_MFA='false';const stillMfa=await signIn(newPassword);assert.equal(stillMfa.status,202);assert.equal((await stillMfa.json()).enrollmentRequired,false);
+   delete process.env.GRS_MFA_ENCRYPTION_KEY;assert.equal((await signIn(newPassword)).status,503);assert.equal(await MfaEvent.countDocuments({accountId:mfaStaff.accountId,kind:'enrolled'}),1);assert.equal(await MfaEvent.countDocuments({accountId:mfaStaff.accountId,kind:'verified'}),1);secret.fill(0);
+  }finally{if(mfaHttp)await new Promise(r=>mfaHttp.close(r));for(const k of Object.keys(process.env))if(!(k in mfaEnv))delete process.env[k];Object.assign(process.env,mfaEnv);}
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);
 

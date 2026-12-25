@@ -13,6 +13,6 @@ Recovery is intentionally operator-issued for a verified, pre-provisioned **synt
 
 ## Verification and manual steps
 
-Backend regression and HTTP tests cover closed payloads, target binding, replay, expired/revoked/version-stale recovery, disabled account and no new session. The actual Mongo replica-set CI suite checks the synthetic operator boundary, concurrent HTTP redemption, stale cookie denial, previous password failure, new password login, exact origin and audit. All credentials are generated in test memory. MFA is a separate next increment, not claimed as working yet.
+Backend regression and HTTP tests cover closed payloads, target binding, replay, expired/revoked/version-stale recovery, disabled account and no new session. The actual Mongo replica-set CI suite checks the synthetic operator boundary, concurrent HTTP redemption, stale cookie denial, previous password failure, new password login, exact origin and audit. All credentials are generated in test memory. See [staff MFA](STAFF_MFA.md) for the separately gated authenticator flow; a reset is not an MFA recovery mechanism. Its exact verification status remains governed by CI and release gates.
 
 Do not run the isolated operator against Render or a real database. No new production env variable is required now. All future provisioning and activation remain separately gated.
