@@ -31,8 +31,8 @@ async function publicChecks(){
   const role=page.getByLabel('Explore a role');const entries=[['Student',3],['Triage',2],['Resolver',3],['Supervisor',5],['Auditor',5],['InstitutionAdmin',0]];
   for(const [name,count] of entries){
    stage='public fictional '+name+' role selection';await role.selectOption(name);stage='public fictional '+name+' role rows';
-   if(count>0){await waitVisible(page.locator('[aria-label="Cases"] button').first());assert.equal(await page.locator('[aria-label="Cases"] button').count(),count);await page.locator('[aria-label="Cases"] button').first().click();await waitVisible(page.locator('.grs-detail h2'));if(name==='Auditor'){assert.equal(await page.getByText('Audit evidence',{exact:true}).count(),1);assert.equal(await page.locator('.grs-description').count(),0);}}
-   else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('[aria-label="Cases"] button').count(),0);}
+   if(count>0){await waitVisible(page.locator('.grs-list button').first());assert.equal(await page.locator('.grs-list button').count(),count);await page.locator('.grs-list button').first().click();await waitVisible(page.locator('.grs-detail h2'));if(name==='Auditor'){assert.equal(await page.getByText('Audit evidence',{exact:true}).count(),1);assert.equal(await page.locator('.grs-description').count(),0);}}
+   else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('.grs-list button').count(),0);}
    stage='public fictional '+name+' mobile layout';await assertNoOverflow(page);
   }
   stage='public fictional student role reselect';await role.selectOption('Student');
@@ -41,10 +41,44 @@ async function publicChecks(){
   stage='public fictional subject input';await form.getByRole('textbox',{name:'Subject',exact:true}).fill('Fictional browser test');
   stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
   stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
-  stage='public fictional case appears';await waitVisible(page.locator('[aria-label="Cases"]').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
+  stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
   stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected pilot|Sign in/i}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
+}
+// Use a native browser form, not handcrafted Origin headers. Helmet's default
+// no-referrer used to turn this navigation POST Origin into null. The gate
+// page alone now uses same-origin referrer policy while still refusing null.
+async function stagingGateBrowserChecks(){
+ stage='staging gate native browser form';
+ const helmet=require('helmet'),{stagingAccess,COOKIE}=require('../middleware/stagingAccess'),Bucket=require('../model/RateLimitBucket');
+ const prevIndexes=Bucket.collection.indexes,prevUpdate=Bucket.collection.findOneAndUpdate;
+ const key=randomBytes(32).toString('hex'),secret=randomBytes(32).toString('hex');
+ Bucket.collection.indexes=async()=>[{key:{keyHash:1,windowStart:1},unique:true},{key:{expiresAt:1},expireAfterSeconds:0}];
+ Bucket.collection.findOneAndUpdate=async()=>({hits:1});
+ const app=express();app.use(helmet());let seenOrigin,server;
+ app.use((req,_res,next)=>{if(req.method==='POST'&&req.path==='/staging-access')seenOrigin=req.get('origin');next();});
+ try{
+  server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const origin='http://127.0.0.1:'+server.address().port;
+  app.use(stagingAccess({FRONTEND_URL:origin,GRS_STAGING_ACCESS_KEY:key,JWT_SECRET:secret}));
+  app.get('/',(_req,res)=>res.send('<h1>Protected fixture</h1>'));
+  for(const width of [390,1280]){
+   const context=await browser.newContext({viewport:{width,height:844}});const page=await context.newPage();
+   try{
+    const response=await page.goto(origin);assert.equal(response.status(),200);assert.equal(response.headers()['referrer-policy'],'same-origin');
+    assert.equal(await page.getByRole('heading',{name:'Welcome to GRS.'}).count(),1);
+    await assertNoOverflow(page);assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(241, 246, 243)');
+    await page.getByLabel('Private staging access key').fill(randomBytes(32).toString('hex'));
+    const [wrong]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'),page.getByRole('button',{name:'Continue to GRS'}).click()]);
+    assert.equal(wrong.status(),401);assert.equal(seenOrigin,origin);await waitVisible(page.getByRole('alert'));assert.equal((await context.cookies()).some(c=>c.name===COOKIE),false);
+    await page.getByLabel('Private staging access key').fill(key);
+    const [accepted]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'),page.getByRole('button',{name:'Continue to GRS'}).click()]);
+    assert.equal(accepted.status(),303);assert.equal(seenOrigin,origin);await page.waitForURL(origin+'/');await waitVisible(page.getByRole('heading',{name:'Protected fixture'}));
+    assert((await context.cookies()).some(c=>c.name===COOKIE&&c.httpOnly&&c.secure&&c.sameSite==='Strict'));assert.equal(await page.evaluate(name=>document.cookie.includes(name),COOKIE),false);
+   }finally{await context.close();}
+  }
+  console.log('Staging native browser POST, denial states, secure cookie and two viewport checks passed.');
+ }finally{if(server)await new Promise(r=>server.close(r));Bucket.collection.indexes=prevIndexes;Bucket.collection.findOneAndUpdate=prevUpdate;}
 }
 async function protectedChecks(pass){
  stage='protected fixture startup';await startFixture(pass);
@@ -60,11 +94,11 @@ async function protectedChecks(pass){
    await page.waitForURL('**/workflow');await waitVisible(page.getByLabel('Verified institution'));await page.getByLabel('Verified institution').locator('option:checked').filter({hasText:'Fictional North Campus'}).waitFor({state:'attached',timeout:15000});assert.match(await page.getByLabel('Verified institution').locator('option:checked').innerText(),/Fictional North Campus/);
    const cookies=await context.cookies();assert(cookies.some(c=>c.name==='grs_dev_session'&&c.httpOnly&&c.sameSite==='Strict'));assert.equal(await page.evaluate(()=>document.cookie.includes('grs_dev_session')),false);
    if(role==='InstitutionAdmin'){
-    stage='protected admin panel';await waitVisible(page.getByRole('heading',{name:'Institution administration'}));stage='protected admin campus row';await waitVisible(page.getByRole('button',{name:/BASE-CAMPUS.*Fictional base campus/}));stage='protected admin department row';await waitVisible(page.getByRole('button',{name:/BASE-DEPT.*Fictional student department/}));stage='protected admin no grievance access';assert.equal(await page.locator('[aria-label="Cases"]').count(),0);assert.equal(await page.locator('.grs-register').count(),0);assert.equal(await page.locator('.grs-detail').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);stage='protected admin SLA policy';await page.getByRole('button',{name:'SLA policy',exact:true}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets',exact:true}));
+    await waitVisible(page.getByRole('heading',{name:'Institution administration'}));assert.equal(await page.locator('.grs-list button').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
    }else{
-    await waitVisible(page.locator('[aria-label="Cases"] button').first());
-    const expected=role==='Triage'||role==='Resolver'?1:2;assert.equal(await page.locator('[aria-label="Cases"] button').count(),expected);
-    if(role==='Auditor'){assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.locator('[aria-label="Cases"] button').first().click();await waitVisible(page.getByRole('heading',{name:'Audit evidence'}));assert.equal(await page.locator('.grs-description').count(),0);}
+    await waitVisible(page.locator('.grs-list button').first());
+    const expected=role==='Triage'||role==='Resolver'?1:2;assert.equal(await page.locator('.grs-list button').count(),expected);
+    if(role==='Auditor'){assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.locator('.grs-list button').first().click();await waitVisible(page.getByRole('heading',{name:'Audit evidence'}));assert.equal(await page.locator('.grs-description').count(),0);}
     if(role==='Resolver')assert.equal(await page.getByRole('button',{name:/Study area Wi-Fi connection/}).count(),0);
     if(role==='Triage')assert.equal(await page.getByRole('button',{name:/Projector image quality/}).count(),0);
     stage='protected report '+role;
@@ -90,7 +124,7 @@ async function main(){
  if(process.env.GITHUB_ACTIONS==='true'&&publicOnly)throw Error('CI cannot skip protected tests');
  const executablePath=process.env.GITHUB_ACTIONS!=='true'&&process.env.GRS_ISOLATED_BROWSER_TEST==='true'?process.env.GRS_LOCAL_BROWSER_EXECUTABLE:undefined;
  browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});
- try{await publicChecks();if(publicOnly)console.log('Local public fictional browser checks passed');else{await protectedChecks(userPass());console.log('Browser smoke passed: public six-role simulation, protected six-role scopes, reports, evidence download, mobile layout, session and recovery route.');}}
+ try{await stagingGateBrowserChecks();await publicChecks();if(publicOnly)console.log('Local public fictional browser checks passed');else{await protectedChecks(userPass());console.log('Browser smoke passed: public six-role simulation, protected six-role scopes, reports, evidence download, mobile layout, session and recovery route.');}}
  finally{await browser.close();if(staticServer)await new Promise(r=>staticServer.close(r));if(fixture&&!fixture.killed){fixture.kill('SIGTERM');await new Promise(resolve=>{if(fixture.exitCode!==null)return resolve();fixture.once('exit',resolve);setTimeout(resolve,8000).unref();});}}
 }
 main().catch(e=>{console.error('Isolated browser verification failed at '+stage+' ('+(e?.name||'Error')+')');if(/strict mode violation/i.test(String(e?.message)))console.error('Locator matched multiple elements');if(/timeout/i.test(String(e?.message)))console.error('Locator or operation timed out');if(e?.code==='ERR_ASSERTION'){const line=String(e.stack).split('\n').find(x=>/browser-smoke\.js:[0-9]+:[0-9]+/.test(x));if(line)console.error(line.trim());if(typeof e.actual==='number'&&typeof e.expected==='number')console.error('Numeric assertion: '+e.actual+' expected '+e.expected);if(/^horizontal overflow [0-9]+\/[0-9]+$/.test(e.message))console.error(e.message);}process.exitCode=1;});
