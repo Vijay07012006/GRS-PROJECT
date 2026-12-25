@@ -35,7 +35,13 @@ async function publicChecks(){
    else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('.grs-list button').count(),0);}
    stage='public fictional '+name+' mobile layout';await assertNoOverflow(page);
   }
-  stage='public fictional student create';await role.selectOption('Student');await page.getByRole('button',{name:'+ New grievance'}).click();await page.getByLabel('Subject').fill('Fictional browser test');await page.getByLabel('Details').fill('Synthetic example');await page.getByRole('button',{name:'Submit case'}).click();await waitVisible(page.getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
+  stage='public fictional student role reselect';await role.selectOption('Student');
+  stage='public fictional create form open';await page.getByRole('button',{name:'+ New grievance',exact:true}).click();
+  const form=page.locator('section.grs-create form');await waitVisible(form);
+  stage='public fictional subject input';await form.getByRole('textbox',{name:'Subject',exact:true}).fill('Fictional browser test');
+  stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
+  stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
+  stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
   stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected pilot|Sign in/i}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
@@ -87,4 +93,4 @@ async function main(){
  try{await publicChecks();if(publicOnly)console.log('Local public fictional browser checks passed');else{await protectedChecks(userPass());console.log('Browser smoke passed: public six-role simulation, protected six-role scopes, reports, evidence download, mobile layout, session and recovery route.');}}
  finally{await browser.close();if(staticServer)await new Promise(r=>staticServer.close(r));if(fixture&&!fixture.killed){fixture.kill('SIGTERM');await new Promise(resolve=>{if(fixture.exitCode!==null)return resolve();fixture.once('exit',resolve);setTimeout(resolve,8000).unref();});}}
 }
-main().catch(e=>{console.error('Isolated browser verification failed at '+stage+' ('+(e?.name||'Error')+')');if(e?.code==='ERR_ASSERTION'){const line=String(e.stack).split('\n').find(x=>/browser-smoke\.js:[0-9]+:[0-9]+/.test(x));if(line)console.error(line.trim());if(typeof e.actual==='number'&&typeof e.expected==='number')console.error('Numeric assertion: '+e.actual+' expected '+e.expected);if(/^horizontal overflow [0-9]+\/[0-9]+$/.test(e.message))console.error(e.message);}process.exitCode=1;});
+main().catch(e=>{console.error('Isolated browser verification failed at '+stage+' ('+(e?.name||'Error')+')');if(/strict mode violation/i.test(String(e?.message)))console.error('Locator matched multiple elements');if(/timeout/i.test(String(e?.message)))console.error('Locator or operation timed out');if(e?.code==='ERR_ASSERTION'){const line=String(e.stack).split('\n').find(x=>/browser-smoke\.js:[0-9]+:[0-9]+/.test(x));if(line)console.error(line.trim());if(typeof e.actual==='number'&&typeof e.expected==='number')console.error('Numeric assertion: '+e.actual+' expected '+e.expected);if(/^horizontal overflow [0-9]+\/[0-9]+$/.test(e.message))console.error(e.message);}process.exitCode=1;});
