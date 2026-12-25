@@ -4,7 +4,7 @@ const {createStudentMfaService}=require('../identity/student-mfa-service');
 const id=x=>x.repeat(24),accountId=id('a'),institutionId=id('b'),key=randomBytes(32);
 function fixture(){
  const rows=[],events=[],logins=[];let clock=new Date('2026-01-01T00:00:05Z'),required=true,material=key;
- const account={_id:accountId,collageId:institutionId,loginKey:'student@example.invalid',email:'student@example.invalid',sessionVersion:0,password:'synthetic-password-hash',mfaEnabled:false,mfaLastStep:-1};
+ const account={_id:accountId,collageId:institutionId,loginKey:'student@example.invalid',email:'student@example.invalid',sessionVersion:0,password:randomBytes(32).toString('hex'),mfaEnabled:false,mfaLastStep:-1};
  const match=(s,r)=>s.accountId===r.accountId&&s.institutionId===r.institutionId,valid=s=>match(s,{accountId,institutionId})&&!account.disabled;
  const pending=(s,i,h,n,at)=>rows.find(r=>match(s,r)&&r._id===i&&r.tokenHash===h&&r.attempts===n&&r.state==='pending'&&r.expiresAt>at);
  const repo={transaction:f=>f('session'),assertReady:async()=>{},startAccount:async(s,k,v,p)=>valid(s)&&k===account.loginKey&&v===account.sessionVersion&&p===account.password?account:null,

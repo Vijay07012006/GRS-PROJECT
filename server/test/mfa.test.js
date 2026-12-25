@@ -1,7 +1,7 @@
 const test=require('node:test');const assert=require('node:assert/strict');const {randomBytes,createHash}=require('node:crypto');
 const {encodeBase32,mfaKey,requiresMfa,totp,matchedStep,encryptSecret,decryptSecret}=require('../identity/mfa-crypto');const {createMfaService}=require('../identity/mfa-service');
 const accountId='a'.repeat(24),otherId='b'.repeat(24),key=randomBytes(32);
-function fixture(){let tick=new Date('2026-01-01T00:00:05Z'),n=0,mandatory=true,material=key;const rows=[],events=[];const account={_id:accountId,loginKey:'staff@example.invalid',email:'staff@example.invalid',sessionVersion:0,password:'synthetic-password-hash',mfaEnabled:false,mfaLastStep:-1};
+function fixture(){let tick=new Date('2026-01-01T00:00:05Z'),n=0,mandatory=true,material=key;const rows=[],events=[];const account={_id:accountId,loginKey:'staff@example.invalid',email:'staff@example.invalid',sessionVersion:0,password:randomBytes(32).toString('hex'),mfaEnabled:false,mfaLastStep:-1};
  const repo={transaction:fn=>fn('s'),assertReady:async()=>{},startAccount:async(i,k,v,p)=>i===accountId&&k===account.loginKey&&v===account.sessionVersion&&p===account.password&&!account.disabled?account:null,
  revokePending:async(a,at)=>{const r=rows.find(x=>x.accountId===a&&x.state==='pending');if(r){r.state='revoked';delete r.enrollmentCipher;}return r;},create:async d=>{const r={...d,_id:String(++n).padStart(24,'0')};rows.push(r);return r;},findPending:async(h,at)=>rows.find(x=>x.tokenHash===h&&x.state==='pending'&&x.expiresAt>at&&x.attempts<5),
  currentAccount:async(i,v)=>i===accountId&&v===account.sessionVersion&&!account.disabled?account:null,

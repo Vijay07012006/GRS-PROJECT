@@ -4,7 +4,7 @@ const {createInstitutionService}=require('../institution/service');
 const {PolicyError}=require('../workflow/policy');
 const id=c=>c.repeat(24),org=id('a'),other=id('b'),admin=id('c'),auditor=id('d'),student=id('e'),campus=id('f'),department=id('1');
 function fixture(){
- let activeEnrollment=false;const rows=[],events=[],members=[{_id:id('2'),institutionId:org,adminId:admin,role:'InstitutionAdmin',active:true,verifiedAt:new Date(),password:'synthetic-not-a-credential'},{_id:id('3'),institutionId:other,adminId:id('4'),role:'Resolver',active:true}];
+ let activeEnrollment=false;const rows=[],events=[],members=[{_id:id('2'),institutionId:org,adminId:admin,role:'InstitutionAdmin',active:true,verifiedAt:new Date(),password:require('node:crypto').randomBytes(32).toString('hex')},{_id:id('3'),institutionId:other,adminId:id('4'),role:'Resolver',active:true}];
  let n=5;
  const find=(o,i)=>rows.find(x=>x.institutionId===o&&x._id===i),page=(list,o,limit,before)=>list.filter(x=>x.institutionId===o&&(!before||x._id<before)).sort((a,b)=>b._id.localeCompare(a._id)).slice(0,limit);
  const repo={assertReady:async()=>{},transaction:fn=>fn('test'),checkActor:async(a,o,s,write)=>{assert.equal(s,'test');if(a.org!==o||!a.verified)throw new PolicyError('FORBIDDEN');if(write)assert(a.role!=='Auditor'||a.id===auditor);return {id:a.id,role:a.role,institutionId:o,verified:a.verified};},
