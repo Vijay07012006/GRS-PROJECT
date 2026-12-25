@@ -1,6 +1,6 @@
 import {apiFetch} from '../../lib/session';
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link,useNavigate } from 'react-router-dom';
 
 const AdminLogin = () => {
   const navigate = useNavigate();
@@ -171,6 +171,7 @@ const AdminLogin = () => {
             {loading ? "Loading..." : "Admin Login"}
           </button>
         </form>
+        <p style={{marginTop:16,marginBottom:0}}><Link to="/recover-staff">Staff recovery (isolated pilot)</Link></p>
       </div>
     </div>
   );

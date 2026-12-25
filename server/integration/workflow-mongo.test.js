@@ -10,6 +10,8 @@ const Case=require('../model/WorkflowCase');
 const Unit=require('../model/InstitutionUnit'),InstitutionEvent=require('../model/InstitutionEvent');
 const Owner=require('../model/InstitutionOwner'),Invite=require('../model/StaffInvitation'),MembershipEvent=require('../model/MembershipEvent');
 const ProvisionEvent=require('../model/IdentityProvisionEvent');
+const Recovery=require('../model/StaffRecovery'),RecoveryEvent=require('../model/RecoveryEvent');
+const {createRecoveryService}=require('../identity/recovery-service'),{createRecoveryRepository}=require('../identity/recovery-repository');
 const {createIdentityService}=require('../identity/service'),{createIdentityRepository}=require('../identity/repository'),{runOperator}=require('../identity/operator');
 const {createMembershipService}=require('../institution/membership-service'),{createMembershipRepository}=require('../institution/membership-repository');
 const {createInstitutionService}=require('../institution/service'),{createInstitutionRepository}=require('../institution/repository');
@@ -34,7 +36,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await mongoose.connection.db.createCollection('grs_test_owner');
   await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});
   owned=true;
-  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Admin,Student,College,Membership,Case,Unit,InstitutionEvent,Owner,Invite,MembershipEvent,ProvisionEvent,Recovery,RecoveryEvent]){await model.createCollection();await model.createIndexes();}
   const org=id(),otherOrg=id(),owner=id(),otherStudent=id(),unverified=id(),triage=id(),resolver=id(),supervisor=id(),auditor=id(),otherResolver=id(),institutionAdmin=id();
   await College.insertMany([{_id:org,name:'Synthetic A',code:'S-A'},{_id:otherOrg,name:'Synthetic B',code:'S-B'}]);
   const student=(sid,oid,verified=true)=>({_id:sid,collageId:oid,verifiedEnrollmentAt:verified?new Date():null,name:'Synthetic student',fatherName:'Synthetic parent',email:sid+'@example.invalid',gender:'unspecified',password:randomBytes(32).toString('hex'),address:'Synthetic address',mobile:'0000000000',dob:'2000-01-01',pincode:'000000'});
@@ -189,6 +191,21 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
    const endpoint='http://127.0.0.1:'+loginHttp.address().port+'/api/admin/login';const login=(email,password)=>fetch(endpoint,{method:'POST',headers:{Origin:process.env.FRONTEND_URL,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
    const ok=await login('MANAGED.OWNER@Example.Invalid',password);assert.equal(ok.status,200);assert(ok.headers.get('set-cookie').includes('HttpOnly'));assert.equal((await ok.json()).id,managed.accountId);
    const bad=await login('managed.owner@example.invalid',randomBytes(24).toString('base64url'));assert.equal(bad.status,401);
+   const recovery=createRecoveryService(createRecoveryRepository());const recoveryOp=(mode,input)=>runOperator({config:{mode,name,marker},connection:mongoose.connection,service:{issueRecovery:recovery.issue,revokeRecovery:recovery.revoke},input});
+   const revoked=await recoveryOp('issue-recovery',{accountId:managed.accountId});await recoveryOp('revoke-recovery',{accountId:managed.accountId,requestId:revoked.requestId});await assert.rejects(recovery.reset({email:'managed.owner@example.invalid',token:revoked.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   const expired=await recoveryOp('issue-recovery',{accountId:managed.accountId});await Recovery.collection.updateOne({_id:new mongoose.Types.ObjectId(expired.requestId)},{$set:{expiresAt:new Date(0)}});await assert.rejects(recovery.reset({email:'managed.owner@example.invalid',token:expired.token,newPassword:randomBytes(24).toString('base64url')}),/RECOVERY_UNAVAILABLE/);
+   const resetRequest=await recoveryOp('issue-recovery',{accountId:managed.accountId});const tokenRecord=await Recovery.findById(resetRequest.requestId).select('+tokenHash').lean();assert.notEqual(tokenRecord.tokenHash,resetRequest.token);assert.equal(tokenRecord.token,undefined);
+   const nextPassword=randomBytes(24).toString('base64url'),base='http://127.0.0.1:'+loginHttp.address().port;
+   const reset=(origin,email)=>fetch(base+'/api/v2/recovery/reset',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({email,token:resetRequest.token,newPassword:nextPassword})});
+   assert.equal((await reset('https://hostile.example.invalid','managed.owner@example.invalid')).status,403);
+   assert.equal((await reset(process.env.FRONTEND_URL,'secondary@example.invalid')).status,409);
+   const racingReset=await Promise.all([reset(process.env.FRONTEND_URL,'managed.owner@example.invalid'),reset(process.env.FRONTEND_URL,'managed.owner@example.invalid')]);assert.equal(racingReset.filter(r=>r.status===200).length,1);assert.equal(racingReset.filter(r=>r.status===409).length,1);
+   const success=racingReset.find(r=>r.status===200);assert.deepEqual(await success.json(),{status:'password_updated_sign_in_required'});assert.match(success.headers.get('set-cookie'),/Expires=Thu, 01 Jan 1970/);
+   const staleCookie=ok.headers.get('set-cookie').split(';')[0];assert.equal((await fetch(base+'/api/auth/session',{headers:{Cookie:staleCookie}})).status,401);
+   const updatedAccount=await Admin.findById(managed.accountId).lean();assert.equal(updatedAccount.sessionVersion,storedManaged.sessionVersion+1);assert.notEqual(updatedAccount.password,nextPassword);
+   assert.equal((await login('managed.owner@example.invalid',password)).status,401);assert.equal((await login('managed.owner@example.invalid',nextPassword)).status,200);
+   const recoveryAudit=await RecoveryEvent.find({accountId:managed.accountId}).lean();assert.equal(recoveryAudit.filter(x=>x.kind==='consumed').length,1);assert(recoveryAudit.every(x=>x.password===undefined&&x.tokenHash===undefined));
+
   }finally{if(loginHttp)await new Promise(r=>loginHttp.close(r));for(const k of Object.keys(process.env))if(!(k in loginEnv))delete process.env[k];Object.assign(process.env,loginEnv);}
   await Membership.updateOne({institutionId:org,adminId:institutionAdmin},{$set:{active:false}});
   await assert.rejects(control.units(ownerAuth,org,{}),/FORBIDDEN/);

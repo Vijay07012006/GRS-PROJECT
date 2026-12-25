@@ -11,6 +11,7 @@ import WorkflowPage from './workflow/WorkflowPage';
 import DemoPage from './workflow/DemoPage';
 import SessionGate from './Components/SessionGate';
 import AcceptInvitation from './workflow/AcceptInvitation';
+import StaffRecovery from './workflow/StaffRecovery';
 
 // ADMIN PAGES
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -36,6 +37,7 @@ function App() {
         <Route path='/login' element={<Login />} />
         <Route path='/register' element={<Register />} />
         <Route path='/admin-login' element={<AdminLogin />} />
+        <Route path='/recover-staff' element={<StaffRecovery />} />
 
         {/* ADMIN ROUTES */}
         <Route element={<ProtectedAdmin />}>

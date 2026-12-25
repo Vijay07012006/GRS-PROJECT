@@ -2,6 +2,7 @@
 const mongoose=require('mongoose'),readline=require('node:readline'),{Writable}=require('node:stream');
 const {URI,parseOperator,assertTarget,runOperator}=require('./identity/operator');
 const {createIdentityService}=require('./identity/service');const {createIdentityRepository}=require('./identity/repository');
+const {createRecoveryService}=require('./identity/recovery-service');const {createRecoveryRepository}=require('./identity/recovery-repository');
 async function ask(label,secret=false){
  if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Interactive terminal required');
  const output=secret?new Writable({write(_chunk,_encoding,done){done();}}):process.stdout;
@@ -13,11 +14,16 @@ async function main(){
  try{await mongoose.connect(URI,{dbName:config.name,serverSelectionTimeoutMS:4000,autoCreate:false,autoIndex:false});await assertTarget(mongoose.connection,config);
   let input;if(config.mode==='create-institution')input={name:await ask('Synthetic institution name: '),code:await ask('Synthetic permanent code: ')};
   else if(config.mode==='provision-staff'){const email=await ask('Synthetic verified account email: '),password=await ask('Private synthetic passphrase: ',true),confirm=await ask('Confirm private passphrase: ',true);if(password!==confirm)throw Error('Password confirmation mismatch');input={email,password};}
-  else input={institutionId:await ask('Verified synthetic institution ID: '),accountId:await ask('Verified synthetic staff account ID: ')};
+  else if(config.mode==='bootstrap-owner')input={institutionId:await ask('Verified synthetic institution ID: '),accountId:await ask('Verified synthetic staff account ID: ')};
+  else if(config.mode==='issue-recovery'){input={accountId:await ask('Independently verified synthetic staff account ID: ')};if(await ask('Type VERIFIED_SYNTHETIC_IDENTITY to confirm operator verification: ')!=='VERIFIED_SYNTHETIC_IDENTITY')throw Error('Identity verification refused');}
+  else input={accountId:await ask('Verified synthetic staff account ID: '),requestId:await ask('Pending synthetic recovery request ID: ')};
   if(await ask('Type EXECUTE_ISOLATED to continue: ')!=='EXECUTE_ISOLATED')throw Error('Operator confirmation refused');
-  const result=await runOperator({config,connection:mongoose.connection,service:createIdentityService(createIdentityRepository()),input});
-  // Returned IDs are synthetic-only, no email, password, secret or marker in output.
-  console.log(JSON.stringify(result));
+  const identity=createIdentityService(createIdentityRepository()),recovery=createRecoveryService(createRecoveryRepository());
+  const result=await runOperator({config,connection:mongoose.connection,service:{...identity,issueRecovery:recovery.issue,revokeRecovery:recovery.revoke},input});
+  // A synthetic one-time recovery token is shown only in the interactive
+  // operator terminal for private delivery, never in the ordinary JSON receipt.
+  if(config.mode==='issue-recovery'){const {token,...receipt}=result;console.log(JSON.stringify(receipt));if(await ask('Type SHOW_PRIVATE_SYNTHETIC_TOKEN to view it once (do not log or screenshot): ')==='SHOW_PRIVATE_SYNTHETIC_TOKEN')process.stdout.write(token+'\n');else console.log('Token hidden; revoke request before reissuing.');}
+  else console.log(JSON.stringify(result));
  }finally{await mongoose.disconnect();}
 }
 if(require.main===module)main().catch(()=>{console.error('Isolated identity provisioning refused; no credential printed.');process.exitCode=1;});

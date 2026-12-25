@@ -85,6 +85,7 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 - [Institution administration](docs/INSTITUTION_ADMINISTRATION.md)
 - [Membership governance](docs/MEMBERSHIP_GOVERNANCE.md)
 - [Verified identity provisioning](docs/IDENTITY_PROVISIONING.md)
+- [Staff password recovery](docs/STAFF_RECOVERY.md)
 - [Security and operator guidance](docs/SECURITY.md)
 - [Engineering checks and delivery](docs/DEVOPS.md)
 - [Release checklist](docs/SHOWCASE_READINESS.md)

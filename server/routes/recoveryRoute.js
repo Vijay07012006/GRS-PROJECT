@@ -1,0 +1,3 @@
+const express=require('express');const {PolicyError}=require('../workflow/policy');const {clearSessionCookie}=require('../middleware/sessionCookie');
+function createRecoveryRouter(service){const router=express.Router();router.post('/recovery/reset',async(req,res)=>{res.set('Cache-Control','no-store');try{const result=await service.reset(req.body);clearSessionCookie(res);return res.json(result);}catch(e){if(e instanceof PolicyError&&e.code==='INVALID_PASSWORD')return res.status(400).json({error:'INVALID_PASSWORD'});if(e instanceof PolicyError)return res.status(409).json({error:'RECOVERY_UNAVAILABLE'});return res.status(503).json({error:'RECOVERY_UNAVAILABLE'});}});return router;}
+module.exports={createRecoveryRouter};
