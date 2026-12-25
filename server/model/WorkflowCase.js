@@ -40,4 +40,9 @@ schema.index({institutionId:1,state:1,dueAt:1});
 schema.index({institutionId:1,departmentId:1,_id:-1});
 schema.index({institutionId:1,priority:1,_id:-1});
 schema.index({institutionId:1,titleSearch:1,_id:-1});
+// Bounded reporting windows; role scope precedes date range.
+schema.index({institutionId:1,createdAt:1});
+schema.index({institutionId:1,studentId:1,createdAt:1});
+schema.index({institutionId:1,assigneeId:1,createdAt:1});
+schema.index({institutionId:1,state:1,createdAt:1});
 module.exports=mongoose.model('WorkflowCase',schema);

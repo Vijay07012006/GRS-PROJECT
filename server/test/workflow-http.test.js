@@ -35,6 +35,7 @@ const repo={
  slaPolicy:async()=>({version:0,hours:{...hours},publishedAt:null}),
  departments:async actor=>[{_id:actor.departmentId||'9'.repeat(24),code:'SYNTH',name:'Synthetic department',active:true}],
  resolverOptions:async org=>Object.entries(actors).filter(([,a])=>a.role==='Resolver'&&a.institutionId===org).map(([id])=>({id,label:'Synthetic officer'})),
+ report:async(filter,range,redacted)=>{const rows=stored.filter(r=>match(r,filter)&&r.createdAt>=range.from&&r.createdAt<=range.asOf);return [...new Set(rows.map(r=>r.state))].map(state=>({_id:state,count:rows.filter(r=>r.state===state).length,...(!redacted?{overdue:0,escalated:0,unknown:0}:{})}));},
  listAudit:async(filter,limit,before)=>stored.filter(r=>match(r,filter)&&(!before||r._id<before)).sort((a,b)=>b._id.localeCompare(a._id)).slice(0,limit).map(r=>({id:r._id,state:r.state,revision:r.revision})),
  resolver:async(id,institutionId)=>{const actor=actors[id];if(actor?.role!=='Resolver'||actor.institutionId!==institutionId)throw new PolicyError('INVALID_ASSIGNEE');return {id,...actor,verified:true};},
  create:async data=>{const row={_id:ids.case,...data,createdAt:new Date(0),updatedAt:new Date(0)};stored.unshift(row);return row;},
@@ -78,6 +79,13 @@ test('isolated authenticated HTTP lifecycle: six roles and cross-institution/cas
   assert.equal((await api(ids.supervisor,'/cases/'+ids.otherCase)).status,404);
   const list=await (await api(ids.supervisor,'/cases?limit=1')).json();assert.equal(list.items.length,1);assert.equal(list.items[0].id,ids.case);
   assert.equal((await api(ids.supervisor,'/cases?limit=51')).status,400);
+  stored.find(r=>r._id===ids.case).createdAt=new Date();
+  const reportPath='/reports/summary?days=7';
+  const report=await(await api(ids.student,reportPath)).json();assert.equal(report.total,1);assert.equal(report.title,undefined);
+  const redactedReport=await(await api(ids.auditor,reportPath)).json();assert.equal(redactedReport.total,1);assert.equal(redactedReport.sla,undefined);
+  assert.equal((await(await api(ids.otherStudent,reportPath)).json()).total,0);
+  assert.equal((await api(ids.institutionAdmin,reportPath)).status,403);
+  assert.equal((await api(ids.student,'/reports/summary?days=90&department=other')).status,400);
   const titleMatch=await(await api(ids.student,'/cases?q=Wi-Fi')).json();assert.equal(titleMatch.items.length,1);
   assert.equal((await(await api(ids.triage,'/cases?state=resolved')).json()).items.length,0);
   assert.equal((await(await api(ids.student,'/cases?q=Cross-institution')).json()).items.length,0);

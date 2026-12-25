@@ -6,6 +6,7 @@ const Unit=require('../model/InstitutionUnit');
 const Membership=require('../model/WorkflowMembership');
 const Case=require('../model/WorkflowCase');
 const Evidence=require('../model/CaseEvidence');
+const {reportPipeline}=require('./reporting');
 const {MAX_EVIDENCE}=require('./evidence');
 const {PolicyError,roles}=require('./policy');
 const {managedFilter}=require('../identity/policy');
@@ -75,6 +76,9 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit,Evi
   const accounts=await models.Admin.find({_id:{$in:ids},...active,...managedFilter}).select('_id').session(session).lean();
   return accounts.map(a=>({id:String(a._id),label:'Resolution officer · '+String(a._id).slice(-6).toUpperCase()}));
  }
+ async function report(scope,range,redacted,session){
+  return models.Case.aggregate(reportPipeline(scope,range,redacted)).session(session).option({maxTimeMS:2500,allowDiskUse:false});
+ }
  async function listAudit(filter,limit,before,session){
   if(before)filter={...filter,_id:{$lt:before}};
   const rows=await models.Case.find(filter).select('_id state revision updatedAt').sort({_id:-1}).limit(limit).maxTimeMS(2500).session(session).lean();
@@ -132,6 +136,6 @@ function createRepository(models={Admin,Student,College,Membership,Case,Unit,Evi
   const row=await models.Case.findOne(filter).select('_id revision events.kind events.actorRole events.from events.to events.revision events.at').session(session).lean();
   return row?{id:String(row._id),revision:row.revision,events:row.events}:null;
  }
- return {transaction,checkActor,contexts,slaPolicy:currentPolicy,departments,resolverOptions,listAudit,resolver,list,read,create,transition,listEvidence,readEvidence,addEvidence,audit};
+ return {transaction,checkActor,contexts,slaPolicy:currentPolicy,departments,resolverOptions,report,listAudit,resolver,list,read,create,transition,listEvidence,readEvidence,addEvidence,audit};
 }
 module.exports={createRepository};

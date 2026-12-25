@@ -1,3 +1,4 @@
+const {reportQuery,reportScope,reportDTO}=require('./reporting');
 const {validateEvidence,planEvidence,evidenceCount,metadata,verifyDownload}=require('./evidence');
 const {caseFilter,planTransition,auditFilter,redactedEvent,PolicyError}=require('./policy');
 const {deadline,slaState,notificationPreview,snapshotHours}=require('./sla');
@@ -31,6 +32,14 @@ function makeService(repo){
   return scoped(auth,institutionId,false,async(actor,s)=>{
    if(!['Triage','Supervisor'].includes(actor.role))fail('FORBIDDEN');
    return {items:await repo.resolverOptions(actor.institutionId,s)};
+  });
+ }
+ async function report(auth,institutionId,query){
+  const range=reportQuery(query);
+  return scoped(auth,institutionId,false,async(actor,s)=>{
+   const redacted=actor.role==='Auditor';
+   const rows=await repo.report(reportScope(actor),range,redacted,s);
+   return reportDTO(rows,range,redacted);
   });
  }
  async function listAudit(auth,institutionId,query){
@@ -130,6 +139,6 @@ function makeService(repo){
    if(!row)fail('NOT_FOUND');return {id:row.id,revision:row.revision,events:(row.events||[]).map(redactedEvent)};
   });
  }
- return {contexts,context,departments,resolverOptions,listAudit,list,read,create,transition,listEvidence,addEvidence,downloadEvidence,audit};
+ return {contexts,context,departments,resolverOptions,report,listAudit,list,read,create,transition,listEvidence,addEvidence,downloadEvidence,audit};
 }
 module.exports={makeService};

@@ -1,8 +1,9 @@
 import EvidencePanel from './EvidencePanel';
-import {useEffect,useRef,useState} from 'react';
+import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {availableActions,categories,caseRef,dateLabel,dateTimeLabel,labelState,roleDescriptions,roleLabels,pageMetrics,queueTitles,slaLabels} from './presentation';
 import './workflow.css';
+const ReportingPanel=lazy(()=>import('./ReportingPanel'));
 
 function StateBadge({state}){return <span className={'grs-state '+(state==='resolved'?'is-success':state==='rejected'?'is-danger':state==='awaiting_student'?'is-warning':'')}>{labelState(state)}</span>;}
 function NewCase({onCreate,busy,departmentContext}){
@@ -34,6 +35,7 @@ function Timeline({events,audit}){
  return <ol className="grs-timeline" aria-label="Case events, newest first">{[...(events||[])].reverse().map((e,i)=><li key={e.revision??i}><span className="grs-timeline-dot"/><div><strong>{String(e.kind).replaceAll('_',' ')}</strong><p>{roleLabels[e.actorRole]||'Authorized actor'} · {dateLabel(e.at)} · revision {e.revision}</p>{!audit&&e.note&&<p className="grs-note">{e.note}</p>}</div></li>)}</ol>;
 }
 export default function Workspace({demo=false,identity,contexts,scope,onScope,role,rows=[],detail,error,loading,busy,resolvers=[],nextCursor,onNext,onPrevious,pageNumber=1,onRefresh,onSelect,onCreate,onTransition,onSignOut,onDemoReset,adminPanel,serverFilters,departments=[],departmentContext,departmentCursor,onMoreDepartments,onApplyFilters,onEvidenceUpload}){
+ const [reportOpen,setReportOpen]=useState(false);
  const [search,setSearch]=useState(''),[status,setStatus]=useState('all'),[creating,setCreating]=useState(false),[priority,setPriority]=useState(''),[department,setDepartment]=useState('');
  const legalRole=Object.hasOwn(roleLabels,role)?role:null;
  const audit=role==='Auditor';
@@ -61,6 +63,8 @@ export default function Workspace({demo=false,identity,contexts,scope,onScope,ro
    {error&&<div role="alert" className="grs-error"><strong>Request not confirmed</strong><p>{error}</p><button onClick={onRefresh} disabled={busy}>Refresh / retry</button></div>}
    {!legalRole?<section className="grs-empty"><h2>{loading?'Verifying workspace membership':'No verified membership'}</h2><p>{loading?'Checking authorized institutions…':'Ask an authorized institution administrator to verify enrollment or membership. No case data is available.'}</p></section>:role==='InstitutionAdmin'?(adminPanel||<section className="grs-empty"><p className="grs-eyebrow">LEAST PRIVILEGE</p><h2>Institution settings</h2><p>Institution administrators have no default access to grievance text. Membership provisioning and administrative configuration are controlled separately; no self-grant or unrestricted export is exposed.</p></section>):<>
     {metrics.length>0&&<section aria-label="Current result page summaries" className="grs-summary-section"><div className="grs-summary-label"><strong>Queue overview</strong><span>Current result page · not institution-wide totals</span></div><div className="grs-metrics">{metrics.map(({label,value,hint})=><div className="grs-metric" key={label}><span>{label}</span><strong>{loading||error?'—':value}</strong><small>{hint}</small></div>)}</div></section>}
+    {!demo&&<div className="grs-report-toggle"><button className="grs-secondary" aria-expanded={reportOpen} onClick={()=>setReportOpen(x=>!x)} disabled={loading||busy||Boolean(error)}>{reportOpen?'Hide scoped report':'View scoped report'}</button><span>Server totals across the selected filing window, not just the current page.</span></div>}
+    {!demo&&reportOpen&&!loading&&!busy&&!error&&<Suspense fallback={<p role="status" className="grs-placeholder">Loading report panel…</p>}><ReportingPanel key={scope+':'+role} scope={scope} role={role}/></Suspense>}
     <div className="grs-section-header"><div><h2 ref={registerHeading} tabIndex={-1}>{queueTitles[role]||'Case register'}</h2><p>{audit?'No names, case narratives, or assignee IDs.':'Browse cases within your verified scope.'}</p></div><div className="grs-buttons"><button className="grs-secondary" onClick={onRefresh} disabled={busy||loading}>Refresh</button>{role==='Student'&&<button className="grs-primary" onClick={()=>setCreating(!creating)} disabled={busy}>{creating?'Close form':'+ New grievance'}</button>}</div></div>
     {creating&&role==='Student'&&<section className="grs-card grs-create"><NewCase onCreate={async body=>{const ok=await onCreate(body);if(ok)setCreating(false);return ok;}} busy={busy} departmentContext={departmentContext}/></section>}
     <div className="grs-content">

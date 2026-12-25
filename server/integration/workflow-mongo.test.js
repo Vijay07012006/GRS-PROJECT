@@ -123,6 +123,22 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await assert.rejects(transition(triageAuth,'assign',1,{assigneeId:otherResolver}),/INVALID_ASSIGNEE/);
   await transition(triageAuth,'assign',1,{assigneeId:resolver});
   assert.equal((await service.list(resolverAuth,org,{department:baseDept,priority:'high'})).items[0].id,c.id);
+  const supReport=await service.report(supervisorAuth,org,{days:'7'});
+  assert.equal(supReport.total,await Case.countDocuments({institutionId:org}));assert.equal(supReport.basis,'created_in_window_current_scope');
+  assert.equal(supReport.states.reduce((sum,x)=>sum+x.count,0),supReport.total);
+  assert.equal(supReport.sla.escalated,1);
+  const myReport=await service.report(studentAuth,org,{days:'7'});assert.equal(myReport.total,supReport.total);
+  const resolverReport=await service.report(resolverAuth,org,{days:'7'});assert.equal(resolverReport.total,2);
+  assert.equal((await service.report(triageAuth,org,{days:'7'})).total,await Case.countDocuments({institutionId:org,state:{$in:['submitted','triaged','reopened']}}));
+  const auditReport=await service.report(auditorAuth,org,{days:'7'});assert.equal(auditReport.total,supReport.total);assert.equal(auditReport.sla,undefined);assert(!JSON.stringify(auditReport).includes(owner));assert(!JSON.stringify(auditReport).includes('Synthetic issue'));
+  assert.equal((await service.report(auth(otherStudent,'Student'),otherOrg,{days:'7'})).total,1);
+  await assert.rejects(service.report(studentAuth,otherOrg,{days:'7'}),/FORBIDDEN/);
+  await assert.rejects(service.report(auth(institutionAdmin,'Admin'),org,{days:'7'}),/FORBIDDEN/);
+  await assert.rejects(service.report(supervisorAuth,org,{days:'999'}),/INVALID_INPUT/);
+  await Case.collection.updateOne({_id:historical._id},{$set:{createdAt:new Date(Date.now()-9*86400000)}});
+  assert.equal((await service.report(supervisorAuth,org,{days:'7'})).total,supReport.total-1);
+  assert.equal((await service.report(supervisorAuth,org,{days:'30'})).total,supReport.total);
+
 
   // Both callers use revision 2. A transaction retry must re-read the revision.
   const racing=await Promise.allSettled([transition(resolverAuth,'start',2,{}),transition(resolverAuth,'start',2,{})]);
@@ -144,6 +160,7 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   await Membership.updateOne({institutionId:org,adminId:resolver},{$set:{active:false}});
   await assert.rejects(service.read(resolverAuth,org,c.id),/FORBIDDEN/);
   await assert.rejects(service.downloadEvidence(resolverAuth,org,evidenceCase.id,evidenceId),/FORBIDDEN/);
+  await assert.rejects(service.report(resolverAuth,org,{}),/FORBIDDEN/);
   await transition(studentAuth,'reopen',6,{note:'Synthetic follow-up'});
   await transition(triageAuth,'triage',7,{priority:'normal'});
   await assert.rejects(transition(triageAuth,'assign',8,{assigneeId:resolver}),/INVALID_ASSIGNEE/);

@@ -1,7 +1,7 @@
 const express=require('express');
 const {requireRole}=require('../middleware/auth');
 const {PolicyError}=require('../workflow/policy');
-const statuses={FORBIDDEN:403,INVALID_ID:400,INVALID_INPUT:400,INVALID_ACTION:400,INVALID_ASSIGNEE:400,INVALID_TRANSITION:409,INVALID_REVISION:409,CONFLICT:409,EVIDENCE_LIMIT:409,NOT_FOUND:404};
+const statuses={FORBIDDEN:403,INVALID_ID:400,INVALID_INPUT:400,INVALID_ACTION:400,INVALID_ASSIGNEE:400,INVALID_TRANSITION:409,INVALID_REVISION:409,CONFLICT:409,EVIDENCE_LIMIT:409,REPORT_TOO_LARGE:422,NOT_FOUND:404};
 function createWorkflowRouter(service){
  const router=express.Router();
  router.use(requireRole('Student','Admin'));
@@ -18,6 +18,7 @@ function createWorkflowRouter(service){
  router.get(root+'/context',handle(r=>service.context(r.auth,r.params.institutionId)));
  router.get(root+'/departments',handle(r=>service.departments(r.auth,r.params.institutionId,r.query)));
  router.get(root+'/resolvers',handle(r=>service.resolverOptions(r.auth,r.params.institutionId)));
+ router.get(root+'/reports/summary',handle(r=>service.report(r.auth,r.params.institutionId,r.query)));
  router.get(root+'/audit',handle(r=>service.listAudit(r.auth,r.params.institutionId,r.query)));
  router.get(root+'/cases',handle(r=>service.list(r.auth,r.params.institutionId,r.query)));
  router.post(root+'/cases',handle(r=>service.create(r.auth,r.params.institutionId,r.body),201));

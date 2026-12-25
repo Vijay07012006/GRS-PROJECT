@@ -43,3 +43,19 @@ export function pageMetrics(role,items){
  if(role==='Supervisor')return [total,metric('Awaiting approval',count(['resolution_proposed']),'Independent review'),metric('Overdue / escalated',items.filter(x=>['overdue','escalated'].includes(x.slaState)).length,'SLA risk on this page'),metric('Resolved',count(['resolved']),'Current result page')];
  return [];
 }
+
+// Validate closed report data before rendering. A redacted role never displays
+// a non-redacted payload, even if the server changes unexpectedly.
+export function parseReport(value,role,days){
+ const number=n=>Number.isSafeInteger(n)&&n>=0;
+ if(!value||value.basis!=='created_in_window_current_scope'||value.days!==days||!number(value.total)||value.total>5000||!Array.isArray(value.states)||value.states.length!==Object.keys(states).length||typeof value.from!=='string'||typeof value.asOf!=='string'||!Number.isFinite(Date.parse(value.from))||Date.parse(value.asOf)-Date.parse(value.from)!==days*86400000)throw Error('Invalid report response.');
+ const seen=new Set();const counts=value.states.map(item=>{if(!item||!Object.hasOwn(states,item.state)||seen.has(item.state)||!number(item.count))throw Error('Invalid report response.');seen.add(item.state);return {state:item.state,count:item.count};});
+ if(counts.reduce((sum,x)=>sum+x.count,0)!==value.total)throw Error('Invalid report response.');
+ let sla;
+ if(role==='Auditor'){if(Object.hasOwn(value,'sla'))throw Error('Invalid redacted report response.');}
+ else if(['Student','Resolver','Triage','Supervisor'].includes(role)){
+  if(!value.sla||!['overdue','escalated','unknown'].every(k=>number(value.sla[k]))||value.sla.overdue+value.sla.escalated+value.sla.unknown>value.total)throw Error('Invalid report response.');
+  sla={overdue:value.sla.overdue,escalated:value.sla.escalated,unknown:value.sla.unknown};
+ }else throw Error('Report unavailable for this role.');
+ return {total:value.total,from:value.from,asOf:value.asOf,states:counts,...(sla?{sla}:{})};
+}

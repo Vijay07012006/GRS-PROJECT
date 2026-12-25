@@ -39,3 +39,12 @@
 @media(max-width:680px){.grs-summary-label{align-items:flex-start;flex-direction:column;gap:1px}.grs-card-header{align-items:flex-start;flex-wrap:wrap}.grs-form input,.grs-form select,.grs-form textarea,.grs-filters input,.grs-filters select{font-size:16px}.grs-primary,.grs-secondary{min-height:44px}.grs-pagination button{padding-inline:10px}.grs-row{min-height:78px}}
 @media(max-width:380px){.grs-server-filters .grs-filters,.grs-filters,.grs-sla{grid-template-columns:minmax(0,1fr)}.grs-pagination{flex-wrap:wrap}.grs-metric{padding:10px}.grs-row .grs-state{max-width:82px}.grs-main{padding-inline:10px}}
 @media(prefers-reduced-motion:reduce){.grs-workspace *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+.grs-report{margin-block:14px 22px}.grs-report .grs-card-header p:not(.grs-eyebrow){color:var(--muted);font-size:12px;margin:6px 0}
+.grs-report-toggle{display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-bottom:14px}
+.grs-report-controls{display:flex;align-items:flex-end;gap:12px;margin:14px 0;flex-wrap:wrap}.grs-report-controls label{font-size:12px;font-weight:650;color:var(--muted)}
+.grs-report-controls select{display:block;margin-top:5px;border:1px solid #cddcda;background:white;padding:10px;border-radius:7px;color:var(--ink)}
+.grs-report-period{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.grs-report-period span{font-weight:650}
+.grs-report-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;margin:12px 0}
+.grs-report-bars{padding:0;list-style:none;display:grid;gap:10px;margin:18px 0}.grs-report-bars li{display:grid;grid-template-columns:minmax(0,132px) minmax(0,1fr) 42px;gap:10px;align-items:center;font-size:12px}.grs-report-bars strong{text-align:right;font-variant-numeric:tabular-nums}.grs-report-track{height:9px;background:#e9eeec;border-radius:10px;overflow:hidden}.grs-report-track>div{height:100%;background:#0e7565;border-radius:10px}
+@media(max-width:480px){.grs-report-bars li{grid-template-columns:minmax(0,100px) minmax(0,1fr) 30px;gap:6px}.grs-report-controls select{font-size:16px}.grs-report-overview{grid-template-columns:repeat(2,minmax(0,1fr))}}
