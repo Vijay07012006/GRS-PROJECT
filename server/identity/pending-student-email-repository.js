@@ -1,5 +1,5 @@
 'use strict';
-const mongoose=require('mongoose');
+const {createDisposableIdentityGuard}=require('./disposable-identity-guard');
 const Pending=require('../model/PendingStudentEmail');
 const {createRepository}=require('../workflow/repository');
 const {createStudentEnrollmentRepository}=require('./student-enrollment-repository');
@@ -14,17 +14,12 @@ const active=(r,at)=>r&&Number.isSafeInteger(at)&&Number.isSafeInteger(r.issuedA
 // no runtime mount, production configuration, identity writes or live provider dependency.
 const validRevision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
 function createPendingProofStoreGuard(marker){
- if(typeof marker!=='string'||!/^[a-f0-9]{32}$/.test(marker))throw Error('Pending proof requires expected disposable marker');
- async function ready(){
-  const connection=mongoose.connection;
-  if(connection.readyState!==1||connection.host!=='127.0.0.1'||connection.port!==27029||!/^grs_test_[a-f0-9]{24}$/.test(connection.name))throw Error('Pending proof requires isolated test database');
-  const hello=await connection.db.admin().command({hello:1});
-  const ownership=connection.db.collection('grs_test_owner');
-  if(hello.setName!=='grsrs'||await ownership.countDocuments({}, {limit:2})!==1||await ownership.countDocuments({marker},{limit:2})!==1)throw Error('Pending proof requires owned disposable replica');
+ const disposableReady=createDisposableIdentityGuard(marker,'Pending proof');
+ return async()=>{
+  await disposableReady();
   const indexes=await Pending.collection.indexes();
   if(!indexes.some(i=>i.unique===true&&!i.sparse&&!i.partialFilterExpression&&JSON.stringify(i.key)===JSON.stringify({institutionId:1,email:1})))throw Error('Pending proof unique index unavailable');
- }
- return ready;
+ };
 }
 function createPendingStudentEmailRepository({marker}={},scoped=createRepository(),enrollment=createStudentEnrollmentRepository(scoped)){
  const ready=createPendingProofStoreGuard(marker);
