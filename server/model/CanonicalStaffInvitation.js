@@ -20,4 +20,5 @@ const schema=new mongoose.Schema({
 },{strict:'throw',autoCreate:false,autoIndex:false,versionKey:false,timestamps:true});
 schema.index({institutionId:1,targetEmail:1},{unique:true,partialFilterExpression:{open:true}});
 schema.index({institutionId:1,_id:1});
+schema.index({targetIdentityId:1,open:1});
 module.exports=mongoose.model('CanonicalStaffInvitation',schema);

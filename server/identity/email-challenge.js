@@ -1,19 +1,25 @@
 'use strict';
 // Email ownership proof only; never a login, MFA reset, or institution enrollment approval.
 const { randomBytes, randomInt, createHmac, timingSafeEqual } = require('node:crypto');
-const { id, normalizeStaffEmail } = require('./policy');
+const { id, normalizeStaffEmail, exact, syntheticKey } = require('./policy');
 const TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const PURPOSES = new Set(['student-email-verification', 'staff-invite-email-verification', 'staging-email-test']);
-const contextOK = c => c && id(c.institutionId) && id(c.pendingId) && PURPOSES.has(c.purpose) &&
-  typeof c.email === 'string' && normalizeStaffEmail(c.email) === c.email;
+const GLOBAL_PURPOSES = new Set(['canonical-email-change-old','canonical-email-change-new']);
+const contextOK = c => c && id(c.pendingId) && (
+  (id(c.institutionId) && PURPOSES.has(c.purpose) && typeof c.email === 'string' && normalizeStaffEmail(c.email) === c.email) ||
+  (exact(c,['identityId','pendingId','purpose','email']) && id(c.identityId) && GLOBAL_PURPOSES.has(c.purpose) && syntheticKey(c.email))
+);
 const validKey = k => Buffer.isBuffer(k) && k.length === 32;
 const validTime = t => Number.isSafeInteger(t) && t >= 0;
 const challengeIdOK = t => typeof t === 'string' && /^[a-f0-9]{48}$/.test(t);
 const codeOK = t => typeof t === 'string' && /^\d{6}$/.test(t);
 function digest(key, context, challengeId, expiresAt, otp) {
+  // Preserve existing tenant-domain challenge encoding; global login changes use
+  // a separate identity-scoped domain and cannot be replayed as a tenant proof.
+  const global = GLOBAL_PURPOSES.has(context.purpose);
   return createHmac('sha256', key).update(JSON.stringify([
-    'grs:email-ownership:v1', context.institutionId, context.pendingId, context.purpose,
+    global?'grs:canonical-email-change:v1':'grs:email-ownership:v1', global?context.identityId:context.institutionId, context.pendingId, context.purpose,
     context.email, challengeId, expiresAt, otp
   ]), 'utf8').digest();
 }
