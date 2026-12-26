@@ -1,3 +1,6 @@
+const dotenv = require('dotenv');
+dotenv.config({quiet:true});
+require('./config/production-reservation').assertLegacyRuntimeNotPilot();
 const express = require('express');
 const path=require('node:path');
 const fs=require('node:fs');
@@ -8,7 +11,6 @@ const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
 const {MongoRateLimitStore}=require('./middleware/mongoRateLimitStore');
 const mongoose=require('mongoose');
-const dotenv = require('dotenv');
 const adminRoutes = require('./routes/adminRoute');
 const collegeRoutes = require('./routes/collageRoute');
 const complaintRoutes = require('./routes/complaintRoute');
@@ -18,7 +20,6 @@ const forumRoutes = require('./routes/forumRoute');
 const sessionRoutes = require('./routes/sessionRoutes');
 const userLogRoutes = require('./routes/userLogRoute');
 
-dotenv.config({quiet:true});
 
 const app = express();
 

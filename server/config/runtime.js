@@ -1,7 +1,9 @@
 const {mfaKey,studentMfaKey}=require('../identity/mfa-crypto');
 const {hostedStagingConfig,targetsStagingDatabase}=require('./hosted-staging');
 const {pilotDatabaseConfig}=require('../identity/operator');
+const {assertLegacyRuntimeNotPilot}=require('./production-reservation');
 function readRuntime(env=process.env){
+  assertLegacyRuntimeNotPilot(env);
   const {MONGO_URI,JWT_SECRET,FRONTEND_URL,NODE_ENV,TRUST_PROXY,PUBLIC_REGISTRATION_ENABLED}=env;
   if(typeof MONGO_URI!=='string'||!/^mongodb(?:\+srv)?:\/\//.test(MONGO_URI))throw Error('Invalid database configuration');
   if(typeof JWT_SECRET!=='string'||Buffer.byteLength(JWT_SECRET)<32||/^\s*$/.test(JWT_SECRET))throw Error('Invalid authentication configuration');

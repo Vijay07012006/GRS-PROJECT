@@ -3,7 +3,9 @@ const {workflowEnabled}=require('../workflow/feature');
 const {pilotDatabaseConfig,assertTarget}=require('../identity/operator');
 const {hostedStagingConfig,targetsStagingDatabase,assertHostedTarget}=require('./hosted-staging');
 const {assertRateLimitIndexes}=require('../middleware/mongoRateLimitStore');
+const {assertLegacyRuntimeNotPilot}=require('./production-reservation');
 async function connectDB(){
+ assertLegacyRuntimeNotPilot();
  const uri=process.env.MONGO_URI;
  if(typeof uri!=='string'||!/^mongodb(?:\+srv)?:\/\//.test(uri))throw Error('Database configuration unavailable');
  if(process.env.GRS_HOSTED_STAGING_ENABLED==='true'){
