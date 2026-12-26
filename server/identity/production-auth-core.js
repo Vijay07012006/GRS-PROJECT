@@ -7,6 +7,7 @@ const {encodeBase32,matchedStep}=require('./mfa-crypto');
 const {createOwnerProofVerifier,PROOF_TTL}=require('./production-owner-proof');
 const {observed,assertReadyTarget}=require('./production-identity-migration');
 const {createPilotPasskeys}=require('./production-passkeys');
+const {createOwnerMailboxIssuer}=require('./production-owner-mailbox');
 const SESSION_TTL=8*60*60*1000,LOGIN_WINDOW=15*60*1000;
 const code=v=>typeof v==='string'&&/^\d{6}$/.test(v);
 const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
@@ -43,8 +44,10 @@ const ceremonyAad=p=>Buffer.from(JSON.stringify(['grs:pilot-owner-ceremony:v2',S
 const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 // Unmounted canonical schema service: synthetic identities only, actual durable
 // sessions and transactional owner bootstrap. No request-provided actor flags.
-async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,passkeyOrigin,clock=Date.now}={}){
+async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,mailboxPrivateKey,mailboxProofKey,mailboxDelivery,passkeyOrigin,clock=Date.now}={}){
  if(![sessionKey,mfaKey,ceremonyKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,ceremonyKey,rateKey].map(k=>k.toString('hex'))).size!==4||typeof clock!=='function')deny();
+ const mailboxEnabled=[mailboxPrivateKey,mailboxProofKey,mailboxDelivery].some(v=>v!==undefined);
+ if(mailboxEnabled&&(!keyOK(mailboxProofKey)||[sessionKey,mfaKey,ceremonyKey,rateKey].some(k=>k.equals(mailboxProofKey))))deny();
  const verifyOwner=createOwnerProofVerifier({institutionPublicKey,mailboxPublicKey});
  await observed(connection,marker);
  const db=connection.db,sessionMaterial=Buffer.from(sessionKey),mfaMaterial=Buffer.from(mfaKey),ceremonyMaterial=Buffer.from(ceremonyKey),rateMaterial=Buffer.from(rateKey);
@@ -62,11 +65,11 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
  async function audit(s,event,outcome,now,actorId=null,institutionId=null,subjectId=null){
   await collection('audit').insertOne({_id:oid(),institutionId,actorId,subjectId,event,outcome,createdAt:new Date(now)},{session:s});
  }
- async function limit(scope,value,max,now){
-  const start=new Date(Math.floor(now/LOGIN_WINDOW)*LOGIN_WINDOW),keyHash=digest(rateMaterial,scope,value);
+ async function limit(scope,value,max,now,windowMs=LOGIN_WINDOW){
+  const start=new Date(Math.floor(now/windowMs)*windowMs),keyHash=digest(rateMaterial,scope,value);
   let row;
   try{
-   row=await collection('rate_limits').findOneAndUpdate({keyHash,windowStart:start},{$inc:{hits:1},$setOnInsert:{_id:oid(),expiresAt:new Date(start.valueOf()+LOGIN_WINDOW)}},{upsert:true,returnDocument:'after'});
+   row=await collection('rate_limits').findOneAndUpdate({keyHash,windowStart:start},{$inc:{hits:1},$setOnInsert:{_id:oid(),expiresAt:new Date(start.valueOf()+windowMs)}},{upsert:true,returnDocument:'after'});
   }catch(e){
    if(e?.code!==11000)deny();
    row=await collection('rate_limits').findOneAndUpdate({keyHash,windowStart:start},{$inc:{hits:1}},{returnDocument:'after'}).catch(()=>null);
@@ -76,32 +79,40 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
  async function prepareOwner(request){
   if(!exact(request,['institutionId','email'])||!id(request.institutionId)||!syntheticKey(request.email))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
   await ready();const now=time();await limit('owner-global','global',30,now);await limit('owner-email',request.email,6,now);
-  const handle=random(),seed=randomBytes(20),ceremonyId=random(),row={_id:oid(),institutionId:toId(request.institutionId),email:request.email,ceremonyId,handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',createdAt:new Date(now),expiresAt:new Date(now+PROOF_TTL),consumedAt:null};
+  const handle=random(),csrf=random(),seed=randomBytes(20),ceremonyId=random(),row={_id:oid(),institutionId:toId(request.institutionId),email:request.email,ceremonyId,handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),csrfDigest:digest(ceremonyHandleKey,'owner-csrf',csrf),state:'prepared',createdAt:new Date(now),expiresAt:new Date(now+PROOF_TTL),consumedAt:null};
   try{
    row.seedCipher=encryptEnvelope(seed,ceremonySeedKey,ceremonyAad(row));
    await collection('owner_ceremonies').insertOne(row);
-   return {handle,ceremonyId,setupKey:encodeBase32(seed),expiresAt:row.expiresAt};
+   return {handle,csrf,ceremonyId,setupKey:encodeBase32(seed),expiresAt:row.expiresAt};
   }catch{deny('OWNER_BOOTSTRAP_UNAVAILABLE');}finally{seed.fill(0);}
  }
- async function bootstrapOwner(handle,request){
-  if(!token(handle))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+ async function readCeremony(handle,csrf,now){
+  if(!token(handle)||!token(csrf))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+  const row=await collection('owner_ceremonies').findOne({handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',consumedAt:null,expiresAt:{$gt:new Date(now)}},{projection:{_id:1,institutionId:1,email:1,ceremonyId:1,expiresAt:1,csrfDigest:1}});
+  if(!row||!eqDigest(row.csrfDigest,digest(ceremonyHandleKey,'owner-csrf',csrf)))deny('OWNER_BOOTSTRAP_UNAVAILABLE');return row;
+ }
+ async function bootstrapOwner(handle,request,csrf){
+  if(!token(handle)||mailboxEnabled&&!token(csrf))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
   await ready();const now=time(),claimDigest=digest(ceremonyHandleKey,'owner-claim',random());
-  let p,seed,complete=false;
+  let p,seed,issued,complete=false;
   try{
    // Atomically claim and erase the durable encrypted seed. No retry after
    // claim, even across adapters or crash. Return before-image to this call only.
-   p=await collection('owner_ceremonies').findOneAndUpdate({handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',expiresAt:{$gt:new Date(now)},consumedAt:null,seedCipher:{$exists:true}},{$set:{state:'claimed',consumedAt:new Date(now),claimDigest},$unset:{seedCipher:''}},{returnDocument:'before'});
-   if(!p||!exact(request,['approval','possession','password','authenticatorCode'])||!strongPassword(request.password)||!code(request.authenticatorCode))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   p=await collection('owner_ceremonies').findOneAndUpdate({handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',expiresAt:{$gt:new Date(now)},consumedAt:null,seedCipher:{$exists:true},...(mailboxEnabled?{csrfDigest:digest(ceremonyHandleKey,'owner-csrf',csrf)}:{})},{$set:{state:'claimed',consumedAt:new Date(now),claimDigest},$unset:{seedCipher:''}},{returnDocument:'before'});
+   if(!p||!exact(request,mailboxEnabled?['approval','password','authenticatorCode']:['approval','possession','password','authenticatorCode'])||!strongPassword(request.password)||!code(request.authenticatorCode))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
    const expected={institutionId:String(p.institutionId),email:p.email,ceremonyId:p.ceremonyId,createdAt:p.createdAt.valueOf()};
-   if(p.expiresAt.valueOf()-p.createdAt.valueOf()!==PROOF_TTL||!verifyOwner(request.approval,request.possession,expected,now))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   if(mailboxEnabled)issued=await mailboxIssuer.receipt(p);
+   const possession=mailboxEnabled?issued.receipt:request.possession;
+   if(p.expiresAt.valueOf()-p.createdAt.valueOf()!==PROOF_TTL||!verifyOwner(request.approval,possession,expected,now))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
    seed=decryptEnvelope(p.seedCipher,ceremonySeedKey,ceremonyAad(p));
    const step=matchedStep(seed,request.authenticatorCode,now);if(step===null)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
    const identityId=oid(),institutionId=p.institutionId,hash=await bcrypt.hash(request.password,12),cipher=encryptSecret(seed,mfaMaterial,String(identityId));
    const result=await txn(async s=>{
     const at=time();
-    if(at>=p.expiresAt.valueOf()||!verifyOwner(request.approval,request.possession,expected,at)||Math.abs(Math.floor(at/30000)-step)>1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-    const receipt=await collection('owner_ceremonies').updateOne({_id:p._id,handleDigest:p.handleDigest,ceremonyId:p.ceremonyId,institutionId,email:p.email,state:'claimed',claimDigest,consumedAt:new Date(now),createdAt:p.createdAt,expiresAt:p.expiresAt,seedCipher:{$exists:false}},{$set:{state:'completed'},$unset:{claimDigest:''}},{session:s});
+    if(at>=p.expiresAt.valueOf()||!verifyOwner(request.approval,possession,expected,at)||Math.abs(Math.floor(at/30000)-step)>1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+    const receipt=await collection('owner_ceremonies').updateOne({_id:p._id,handleDigest:p.handleDigest,ceremonyId:p.ceremonyId,institutionId,email:p.email,csrfDigest:p.csrfDigest,state:'claimed',claimDigest,consumedAt:new Date(now),createdAt:p.createdAt,expiresAt:p.expiresAt,seedCipher:{$exists:false}},{$set:{state:'completed'},$unset:{claimDigest:''}},{session:s});
     if(receipt.modifiedCount!==1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+    if(mailboxEnabled)await mailboxIssuer.consume(p,issued,s,at);
     const date=new Date(at),relation={institutionId,identityId,verifiedAt:date,active:true,revision:0,fence:0,createdAt:date,updatedAt:date};
     await collection('accounts').insertOne({_id:identityId,canonicalEmail:p.email,emailVerifiedAt:date,emailRevision:0,sessionVersion:0,disabled:false,fence:0,createdAt:date,updatedAt:date},{session:s});
     await collection('credentials').insertOne({_id:oid(),identityId,active:true,passwordHash:hash,mfaCipher:cipher,mfaKeyVersion:1,lastStep:step,passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:random(),createdAt:date,updatedAt:date},{session:s});
@@ -199,10 +210,12 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
    await audit(s,'session_revoked','success',now,a._id,null,a._id);return {status:'revoked'};
   });
  }
+ const mailboxIssuer=mailboxEnabled?createOwnerMailboxIssuer({privateKey:mailboxPrivateKey,publicKey:mailboxPublicKey,material:mailboxProofKey,delivery:mailboxDelivery,collection,ready,time,txn,limit,readCeremony,deny,oid}):null;
+ const ownerMailbox=mailboxIssuer?Object.freeze({start:mailboxIssuer.start,verify:mailboxIssuer.verify}):null;
  const passkeyMaterial=createHmac('sha256',sessionMaterial).update('grs:pilot-passkey:challenge-key:v3').digest();
  const passkeys=passkeyOrigin===undefined?null:createPilotPasskeys({origin:passkeyOrigin,material:passkeyMaterial,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code});
  passkeyMaterial.fill(0);
- function dispose(){disposed=true;passkeys?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
- return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,dispose});
+ function dispose(){disposed=true;mailboxIssuer?.dispose();passkeys?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
+ return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,ownerMailbox,dispose});
 }
 module.exports={createCanonicalPilotAuth,SESSION_TTL};

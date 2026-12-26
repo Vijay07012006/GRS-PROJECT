@@ -30,6 +30,23 @@ test('actual loopback HTTP guards reject invalid transport before any core metho
   assert.equal((await call('session',{},'', 'GET')).status,403);
   const t=randomBytes(32).toString('base64url');
   assert.equal((await call('session',{Cookie:COOKIE.session+'='+t+'; '+COOKIE.session+'='+t},'','GET')).status,403);
+  assert.equal((await call('owner/complete',{},'{}')).status,404);
   assert.equal(calls,0);
+ }finally{await new Promise(r=>server.close(r));}
+});
+
+test('configured owner HTTP rejects raw mailbox receipt before any bootstrap and serves private local UI',async()=>{
+ const http=require('node:http');let app,calls=0;
+ const core=Object.fromEntries(['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].map(k=>[k,async()=>{calls++;throw Error('unexpected');}]));
+ core.ownerMailbox={start:async()=>{calls++;},verify:async()=>{calls++;}};
+ const server=http.createServer((req,res)=>app(req,res));
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const origin='http://127.0.0.1:'+server.address().port;app=createCanonicalPilotHttp({core,origin});
+ try{
+  const ui=await fetch(origin+'/owner');assert.equal(ui.status,200);assert.equal(ui.headers.get('cache-control'),'no-store');assert.match(ui.headers.get('content-security-policy'),/script-src 'self'/);
+  const html=await ui.text();assert.match(html,/Verify mailbox ownership/);assert.match(html,/independent/i);assert(!/https?:\/\//.test(html));
+  const token=randomBytes(32).toString('base64url'),csrf=randomBytes(32).toString('base64url');
+  const response=await fetch(origin+'/api/pilot/owner/complete',{method:'POST',headers:{'Content-Type':'application/json','X-GRS-Pilot':'1',Origin:origin,Cookie:COOKIE.ceremony+'='+token+'; '+COOKIE.ceremonyCsrf+'='+csrf,'X-GRS-Ceremony-CSRF':csrf},body:JSON.stringify({approval:{},possession:{},password:randomBytes(24).toString('base64url'),authenticatorCode:'000000'})});
+  assert.equal(response.status,403);assert.equal(calls,0);
  }finally{await new Promise(r=>server.close(r));}
 });

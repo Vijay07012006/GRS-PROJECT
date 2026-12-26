@@ -24,7 +24,8 @@ const acceptanceReceipt=object({membershipId:id,identityId:id,acceptedAt:date,ac
 const changeReceipt=object({identityId:id,previousEmailRevision:integer(),newEmailRevision:integer(),previousSessionVersion:integer(),newSessionVersion:integer(),requestRevision:integer(),changedAt:date});
 const schemas={
  pilot_accounts:record({canonicalEmail:email,emailVerifiedAt:date,emailRevision:integer(),sessionVersion:integer(),disabled:bool,fence:integer(),...commonTime}),
- pilot_owner_ceremonies:record({institutionId:id,email,ceremonyId:shortToken,handleDigest:hex64,state:enumString('prepared','claimed','completed','failed'),createdAt:date,expiresAt:date,consumedAt:nullable(date)},{seedCipher:string(256,'^[A-Za-z0-9_.:-]+$'),claimDigest:hex64}),
+ pilot_owner_ceremonies:record({institutionId:id,email,ceremonyId:shortToken,handleDigest:hex64,csrfDigest:hex64,state:enumString('prepared','claimed','completed','failed'),createdAt:date,expiresAt:date,consumedAt:nullable(date)},{seedCipher:string(256,'^[A-Za-z0-9_.:-]+$'),claimDigest:hex64}),
+ pilot_owner_mailbox_proofs:record({ceremonyRecordId:id,ceremonyId:shortToken,institutionId:id,emailDigest:hex64,challengeId:string(48,'^[a-f0-9]{48}$'),purpose:enumString('mailbox-owner-possession'),state:enumString('prepared','awaiting_code','delivery_failed','locked','verified','consumed'),attempts:integer(0,5),createdAt:date,expiresAt:date,verifiedAt:nullable(date),consumedAt:nullable(date)},{digest:hex64}),
  pilot_credentials:record({identityId:id,active:bool,passwordHash,mfaCipher:string(256,'^[A-Za-z0-9_.:-]+$'),mfaKeyVersion:integer(1,1000000),lastStep:integer(-1),passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:shortToken,...commonTime}),
  pilot_passkeys:record({identityId:id,credentialId:tokenId,publicKey:string(2048,'^[A-Za-z0-9_-]+$'),rpID:string(253,'^[a-z0-9.-]+$'),counter:integer(0,4294967295),deviceType:enumString('singleDevice','multiDevice'),backedUp:bool,label:string(60),active:bool,revision:integer(),revokedAt:nullable(date),createdAt:date,lastUsedAt:nullable(date)}),
  pilot_passkey_challenges:record({challengeDigest:hex64,purpose:enumString('register','login'),origin:string(255),rpID:string(253),identityId:nullable(id),emailDigest:hex64,sessionId:nullable(id),sessionVersion:nullable(integer()),credentialRecordId:nullable(id),label:nullable(string(60)),createdAt:date,expiresAt:date,consumedAt:nullable(date)}),
@@ -39,7 +40,7 @@ const schemas={
  // Minimal structured audit only: no unrestricted narrative, raw address or credential fields.
  pilot_audit:record({institutionId:nullable(id),actorId:nullable(id),subjectId:nullable(id),event:enumString('owner_bootstrap','login','logout','session_revoked','staff_invite_issued','staff_invite_verified','staff_invite_accepted','staff_invite_revoked','student_reviewed','student_activated','email_change_started','email_change_completed','email_change_revoked','membership_revoked','password_changed','passkey_registered','passkey_revoked'),outcome:enumString('success','denied','failed'),createdAt:date}),
  pilot_rate_limits:record({keyHash:hex64,windowStart:date,hits:integer(0,1000000),expiresAt:date}),
- pilot_migration_marker:object({_id:enumString('canonical-pilot-v3'),schemaVersion:{bsonType:'int',enum:[3]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
+ pilot_migration_marker:object({_id:enumString('canonical-pilot-v4'),schemaVersion:{bsonType:'int',enum:[4]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
 };
 if(Object.keys(CATALOG).join()!==Object.keys(schemas).join())throw Error('Pilot catalog contract mismatch');
 const ROLE_NAMES=Object.freeze({runtime:'grs_pilot_runtime',migration:'grs_pilot_schema_migrator'});
@@ -65,6 +66,7 @@ function validatorFor(collection){
   {state:'claimed',consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:true}},
   {state:{$in:['completed','failed']},consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:false}}
  ];
+ if(collection==='pilot_owner_mailbox_proofs')validator.$or=[{state:{$in:['prepared','awaiting_code']},verifiedAt:null,consumedAt:null,digest:{$exists:true}},{state:{$in:['delivery_failed','locked']},verifiedAt:null,consumedAt:null,digest:{$exists:false}},{state:'verified',verifiedAt:{$type:'date'},consumedAt:null,digest:{$exists:false}},{state:'consumed',verifiedAt:{$type:'date'},consumedAt:{$type:'date'},digest:{$exists:false}}];
  if(collection==='pilot_passkey_challenges')validator.$or=[{purpose:'register',identityId:{$type:'objectId'},sessionId:{$type:'objectId'},sessionVersion:{$type:'number'},credentialRecordId:{$type:'objectId'},label:{$type:'string'}},{purpose:'login',identityId:null,sessionId:null,sessionVersion:null,credentialRecordId:null,label:null},{purpose:'login',identityId:{$type:'objectId'},sessionId:null,sessionVersion:{$type:'number'},credentialRecordId:{$type:'objectId'},label:null}];
  if(collection==='pilot_passkeys')validator.$or=[{active:true,revokedAt:null},{active:false,revokedAt:{$type:'date'}}];
  return validator;
