@@ -21,7 +21,7 @@ function reservedOrigin(value){
 }
 function assertLegacyRuntimeNotPilot(env=process.env){
  if((env.GRS_CANONICAL_PILOT_MODE!==undefined&&env.GRS_CANONICAL_PILOT_MODE!=='off')||
-   env.GRS_CANONICAL_PREVIEW_MODE!==undefined||Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')||k.startsWith('GRS_PREVIEW_'))||reservedUri(env.MONGO_URI)||reservedOrigin(env.FRONTEND_URL)||reservedOrigin(env.RENDER_EXTERNAL_URL))
+   env.GRS_CANONICAL_PREVIEW_MODE!==undefined||Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')||k.startsWith('GRS_PREVIEW_')||k.startsWith('GRS_LOCAL_PREVIEW_'))||reservedUri(env.MONGO_URI)||reservedOrigin(env.FRONTEND_URL)||reservedOrigin(env.RENDER_EXTERNAL_URL))
   throw Error('Canonical production pilot is not enabled');
 }
 module.exports={DATABASE,PRINCIPAL,MIGRATOR,reservedUri,reservedOrigin,assertLegacyRuntimeNotPilot};

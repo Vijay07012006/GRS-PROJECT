@@ -18,7 +18,8 @@ async function openDisposable(){
   return {connection,db:connection.db,marker};
  }catch(e){await connection.close();throw e;}
 }
-async function closeDisposable({connection,db,marker},{drop=false}={}){
+async function closeDisposable({connection,db,marker},{drop=false,requireDrop=false}={}){
+ let dropped=false;
  try{
   if(drop&&connection.name===db.databaseName&&/^grs_test_[a-f0-9]{24}$/.test(connection.name)&&connection.host==='127.0.0.1'&&connection.port===27029&&
     (await db.admin().command({hello:1})).setName==='grsrs'&&await db.collection('grs_test_owner').countDocuments({},{limit:2})===1&&
@@ -27,8 +28,11 @@ async function closeDisposable({connection,db,marker},{drop=false}={}){
     const found=await db.command({rolesInfo:{role,db:db.databaseName}});
     if(found.roles?.length===1)await db.command({dropRole:role});
    }
-   await db.dropDatabase();
+   const result=await db.dropDatabase();
+   if(requireDrop)dropped=result===true&&(await db.listCollections({},{nameOnly:true}).toArray()).length===0;
   }
- }finally{await connection.close();}
+  if(requireDrop&&!dropped)throw Error('Disposable cleanup refused');
+  if(requireDrop)return {status:'dropped'};
+ }catch(e){if(requireDrop)throw Error('Disposable cleanup refused');throw e;}finally{try{await connection.close();}catch(e){if(requireDrop)throw Error('Disposable cleanup refused');throw e;}}
 }
 module.exports={openDisposable,closeDisposable};

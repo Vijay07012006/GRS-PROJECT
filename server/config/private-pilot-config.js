@@ -25,7 +25,7 @@ function readPrivatePilotConfig(env,kind,operation=''){
  const names=[...COMMON,...(kind==='runtime'?RUNTIME:MIGRATION)];
  const required=names.filter(n=>n!=='GRS_PILOT_RELEASE_CERTIFICATE'||operation==='certify');
  if(env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!==(kind==='runtime'?'private-runtime':'private-migrate')||required.some(n=>typeof env[n]!=='string')||
- Object.keys(env).some(n=>n.startsWith('GRS_PILOT_')&&!names.includes(n)||n.startsWith('GRS_PREVIEW_')||n==='GRS_CANONICAL_PREVIEW_MODE'||n.startsWith('GRS_BREVO_')||n.startsWith('GRS_STAGING_')||n.startsWith('GRS_MFA_')||n.startsWith('GRS_STUDENT_MFA_')||n.startsWith('GRS_REQUIRE_')||['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_HOSTED_STAGING_ENABLED','GRS_STAGING_ACCESS_KEY','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(n)))refuse();
+ Object.keys(env).some(n=>n.startsWith('GRS_PILOT_')&&!names.includes(n)||n.startsWith('GRS_PREVIEW_')||n.startsWith('GRS_LOCAL_PREVIEW_')||n==='GRS_CANONICAL_PREVIEW_MODE'||n.startsWith('GRS_BREVO_')||n.startsWith('GRS_STAGING_')||n.startsWith('GRS_MFA_')||n.startsWith('GRS_STUDENT_MFA_')||n.startsWith('GRS_REQUIRE_')||['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_HOSTED_STAGING_ENABLED','GRS_STAGING_ACCESS_KEY','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(n)))refuse();
  if(!hex(env.GRS_PILOT_MARKER)||! /^[A-Z0-9][A-Z0-9-]{7,63}$/.test(env.GRS_PILOT_APPROVAL_ID)||! /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.mongodb\.net$/.test(env.GRS_PILOT_ATLAS_HOST))refuse();
  let origin,uri;const raw=env[kind==='runtime'?'GRS_PILOT_APP_URI':'GRS_PILOT_MIGRATION_URI'];
  try{origin=new URL(env.GRS_PILOT_ORIGIN);uri=new URL(raw);}catch{refuse();}

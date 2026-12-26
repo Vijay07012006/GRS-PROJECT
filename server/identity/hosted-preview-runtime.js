@@ -97,4 +97,4 @@ async function openHostedPreviewRuntime(env,{connect,clock=Date.now,assetRoot}={
   return {app,port:config.port,scope:'private-hosted-preview',close:async()=>{core.dispose();capture.dispose();f.dispose();await opened.close();}};
  }catch{core?.dispose();capture.dispose();f.dispose();await opened.close().catch(()=>{});refuse();}
 }
-module.exports={openHostedPreviewRuntime,fixtureMaterial,createPreviewCapture,readPreviewAssets};
+module.exports={openHostedPreviewRuntime,fixtureMaterial,createPreviewCapture,readPreviewAssets,ensureFixtureSchool,issuePreviewProof,fixtureEmails,page,CSS,OP_HTML,OP_JS};
