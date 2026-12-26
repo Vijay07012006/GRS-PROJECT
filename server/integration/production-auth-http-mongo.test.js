@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict'),http=require('node:http');
 const {randomBytes,generateKeyPairSync,sign}=require('node:crypto');
 const mongoose=require('mongoose');
@@ -30,11 +31,12 @@ test('actual canonical HTTP owner ceremony survives adapter restart; strict cook
  const fixture=await openDisposable();let core,live;
  try{
   const {db,connection,marker}=fixture;await migrate(connection,marker);
-  let now=Date.now(),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
+  let now=Date.now(),platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
   const captures=new Map(),captureCount=new Map(),delivery=createOwnerMailboxCapture({capture:message=>{if(message.email==='failed@example.invalid')return false;if(message.email==='uncertain@example.invalid')throw Error('fixture delivery unavailable');captureCount.set(message.email,(captureCount.get(message.email)||0)+1);captures.set(message.email,message.otp);return true;}});
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:delivery,institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:delivery,platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
   core=await createCanonicalPilotAuth(config);live=await openHttp(core);
   const institutionId=String(new mongoose.Types.ObjectId()),email='http-owner@example.invalid',request={institutionId,email};
+  await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,now});
   for(const headers of [{Origin:'https://foreign.example.invalid'},{Host:'foreign.example.invalid'},{'X-Forwarded-For':'127.0.0.1'},{'X-GRS-Pilot':'0'},{'Sec-Fetch-Site':'cross-site'}])assert.equal((await live.call('owner/prepare',{method:'POST',body:request,headers})).status,403);
   const setup=await live.call('owner/prepare',{method:'POST',body:request});assert.equal(setup.status,201);
   const ceremony=pick(setup,COOKIE.ceremony),ceremonyCsrf=pick(setup,COOKIE.ceremonyCsrf);assertCookie(ceremony,true);assertCookie(ceremonyCsrf,false);assert(!JSON.stringify(setup.value).includes(value(ceremony)));
@@ -81,7 +83,7 @@ test('actual canonical HTTP owner ceremony survives adapter restart; strict cook
   for(const privateValue of [email,password,setup.value.setupKey,value(ceremony),value(session),value(csrf),complete.approval.signature])assert(!records.includes(privateValue));
   // Separate ceremonies test lockout and expiry without creating another owner.
   async function newCeremony(address){
-   const r=await live.call('owner/prepare',{method:'POST',body:{institutionId:String(new mongoose.Types.ObjectId()),email:address}});
+   const r=await live.call('owner/prepare',{method:'POST',body:{institutionId,email:address}});
    assert.equal(r.status,201);const h=pick(r,COOKIE.ceremony),c=pick(r,COOKIE.ceremonyCsrf);
    return {id:r.value.ceremonyId,headers:{Cookie:pair(h)+'; '+pair(c),'X-GRS-Ceremony-CSRF':value(c)}};
   }

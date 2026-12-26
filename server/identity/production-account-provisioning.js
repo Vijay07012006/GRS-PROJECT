@@ -23,21 +23,22 @@ function createProvisioningCapture(capture){
  CAPTURE.add(transport);return transport;
 }
 const isProvisioningCapture=v=>CAPTURE.has(v);
-function createAccountProvisioning({material,delivery,publicKey,collection,ready,time,txn,limit,audit,oid,objectId,encryptEnvelope,decryptEnvelope,encryptSecret,hashPassword,deny}){
- if(!Buffer.isBuffer(material)||material.length!==32||!isProvisioningCapture(delivery)||publicKey?.type!=='public'||publicKey.asymmetricKeyType!=='ed25519')refuse();
+function createAccountProvisioning({material,delivery,registry,collection,ready,time,txn,limit,audit,oid,objectId,encryptEnvelope,decryptEnvelope,encryptSecret,hashPassword,deny}){
+ if(!Buffer.isBuffer(material)||material.length!==32||!isProvisioningCapture(delivery)||typeof registry?.signer!=='function')refuse();
  const key=Buffer.from(material),seedKey=createHmac('sha256',key).update('seed-key:v1').digest(),rows=()=>collection('account_provisioning');
  const digest=(domain,v)=>createHmac('sha256',key).update('grs:pilot-account-provisioning:v1:'+domain+':'+v).digest('hex');
  const eq=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
  const aad=r=>Buffer.from(JSON.stringify(['grs:pilot-account-seed:v1',r.approvalId,String(r.institutionId),r.email,r.purpose,r.approvalDigest,r.expiresAt.valueOf()]));
  const otpDigest=(r,otp)=>digest('otp',JSON.stringify([r.approvalId,String(r.institutionId),r.email,r.purpose,r.expiresAt.valueOf(),otp]));
  const fail=()=>deny('AUTH_UNAVAILABLE');
- function authenticate(receipt,now){
+ function authenticate(receipt,now,publicKey){
   if(!exact(receipt,['payload','signature'])||typeof receipt.signature!=='string'||!/^[A-Za-z0-9_-]{86}$/.test(receipt.signature))fail();
   const p=receipt.payload,b=provisioningPayload(p),sig=Buffer.from(receipt.signature,'base64url');
-  if(sig.toString('base64url')!==receipt.signature||p.issuedAt>now||now>=p.expiresAt||!verify(null,b,publicKey,sig))fail();
+  if(sig.toString('base64url')!==receipt.signature||p.issuedAt>now||now>=p.expiresAt||publicKey&&!verify(null,b,publicKey,sig))fail();
   return {p,receiptDigest:createHash('sha256').update(b).update(sig).digest('hex')};
  }
  async function schoolAuthority(s,institutionId,now,row){
+  const signer=await registry.signer(s,institutionId,'provisioning',now,true,row);
   const grant=await collection('owner_grants').findOne({institutionId,active:true},{session:s});
   const auth=grant&&await collection('owner_authorities').findOne({institutionId,identityId:grant.identityId,role:'InstitutionAdmin',active:true},{session:s});
   const account=grant&&await collection('accounts').findOne({_id:grant.identityId,disabled:false},{session:s});
@@ -48,15 +49,16 @@ function createAccountProvisioning({material,delivery,publicKey,collection,ready
   }
   const a=await collection('accounts').updateOne({_id:account._id,disabled:false,fence:account.fence},{$inc:{fence:1},$set:{updatedAt:new Date(now)}},{session:s});
   if(a.modifiedCount!==1)fail();
-  return {grantId:grant._id,grantRevision:grant.revision,authorityId:auth._id,authorityRevision:auth.revision};
+  return {signerId:signer.row._id,signerRevision:signer.row.revision,grantId:grant._id,grantRevision:grant.revision,authorityId:auth._id,authorityRevision:auth.revision};
  }
  async function begin(body){
   if(!exact(body,['approval']))fail();await ready();const at=time(),{p,receiptDigest}=authenticate(body.approval,at);
+  await txn(async s=>{const signer=await registry.signer(s,objectId(p.institutionId),'provisioning',at,false);if(p.issuedAt<signer.row.createdAt.valueOf())fail();authenticate(body.approval,at,signer.key);});
   await limit('provision-global','global',30,at);await limit('provision-email',p.email,5,at);
   const handle=random(),csrf=random(),otp=String(randomInt(0,1000000)).padStart(6,'0');
   const row=await txn(async s=>{
-   const now=time();authenticate(body.approval,now);if(p.expiresAt-now<30000||await collection('accounts').findOne({canonicalEmail:p.email},{session:s}))fail();
-   const institutionId=objectId(p.institutionId),authority=await schoolAuthority(s,institutionId,now);
+   const now=time();const institutionId=objectId(p.institutionId),activeSigner=await registry.signer(s,institutionId,'provisioning',now,false);if(p.issuedAt<activeSigner.row.createdAt.valueOf())fail();authenticate(body.approval,now,activeSigner.key);if(p.expiresAt-now<30000||await collection('accounts').findOne({canonicalEmail:p.email},{session:s}))fail();
+   const authority=await schoolAuthority(s,institutionId,now);
    const record={_id:oid(),approvalId:p.approvalId,approvalDigest:receiptDigest,institutionId,email:p.email,purpose:p.purpose,...authority,handleDigest:digest('handle',handle),csrfDigest:digest('csrf',csrf),state:'prepared',attempts:0,createdAt:new Date(now),expiresAt:new Date(p.expiresAt),verifiedAt:null,consumedAt:null};
    record.otpDigest=otpDigest(record,otp);await rows().insertOne(record,{session:s});return record;
   });

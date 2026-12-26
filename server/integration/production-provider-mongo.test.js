@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,generateKeyPairSync,sign}=require('node:crypto'),mongoose=require('mongoose');
 const {openDisposable,closeDisposable}=require('../identity/production-migration-disposable');
@@ -13,13 +14,14 @@ test('actual canonical mailbox issuer sandbox acceptance cannot verify OTP or cr
  const fixture=await openDisposable();let core;
  try{
   const {db,connection,marker}=fixture;await migrate(connection,marker);
-  const now=Date.now(),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),email='sandbox-owner@example.invalid',institutionId=String(new mongoose.Types.ObjectId()),seen=new Set();
+  const now=Date.now(),platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),email='sandbox-owner@example.invalid',institutionId=String(new mongoose.Types.ObjectId()),seen=new Set();
   let calls=0,code='';
   const transport=createPilotBrevoRehearsal({apiKey:randomBytes(32).toString('hex'),sender:'sender@example.invalid',recipient:email},{
    clock:()=>now,reserveAttempt:async({requestId})=>{if(seen.has(requestId))return false;seen.add(requestId);return true;},
    fetchImpl:async(url,options)=>{calls++;assert.equal(url,ENDPOINT);const payload=JSON.parse(options.body);assert.equal(payload.headers['X-Sib-Sandbox'],'drop');code=payload.textContent.match(/\b[0-9]{6}\b/)[0];return {status:201,json:()=>{throw Error('must not inspect');}};}
   });
-  core=await createCanonicalPilotAuth({connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:transport,institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now});
+  core=await createCanonicalPilotAuth({connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:transport,platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now});
+  await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,now});
   const setup=await core.prepareOwner({institutionId,email}),result=await core.ownerMailbox.start(setup.handle,setup.csrf,{});
   assert.deepEqual(result,{state:'delivery_failed',category:'sandbox_validated'});assert.equal(calls,1);assert.match(code,/^\d{6}$/);
   const state=await db.collection('pilot_owner_mailbox_proofs').findOne({ceremonyId:setup.ceremonyId});assert.equal(state.state,'delivery_failed');assert(!Object.hasOwn(state,'digest'));assert.equal(state.verifiedAt,null);
@@ -30,6 +32,6 @@ test('actual canonical mailbox issuer sandbox acceptance cannot verify OTP or cr
   const seed=seedFromBase32(setup.setupKey);
   try{await assert.rejects(core.bootstrapOwner(setup.handle,{approval,password:randomBytes(24).toString('base64url'),authenticatorCode:totp(seed,Math.floor(now/30000))},setup.csrf),e=>e?.code==='OWNER_BOOTSTRAP_UNAVAILABLE');}finally{seed.fill(0);}
   assert.equal(await db.collection('pilot_accounts').countDocuments(),0);assert.equal(await db.collection('pilot_owner_grants').countDocuments(),0);assert.equal(await db.collection('pilot_sessions').countDocuments(),0);
-  assert.equal(await db.collection('pilot_audit').countDocuments(),0);
+  assert.equal(await db.collection('pilot_audit').countDocuments({event:{$ne:'registry_governance'}}),0);
  }finally{core?.dispose();await closeDisposable(fixture,{drop:true});}
 });

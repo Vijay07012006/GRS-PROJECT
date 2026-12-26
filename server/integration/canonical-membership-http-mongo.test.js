@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict'),http=require('node:http');
 const {randomBytes,generateKeyPairSync,sign}=require('node:crypto'),mongoose=require('mongoose');
 const {openDisposable,closeDisposable}=require('../identity/production-migration-disposable');
@@ -37,16 +38,18 @@ test('canonical API v6 actual nonowner provisioning, staff invite, student revie
  const fixture=await openDisposable();let core,live;const seeds=[];
  try{
   const {connection,marker,db}=fixture;await migrate(connection,marker);let now=Date.now();
-  const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519'),records=generateKeyPairSync('ed25519');
+  const platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519'),records=generateKeyPairSync('ed25519');
   const provisionCodes=new Map(),membershipCodes=new Map();
-  core=await createCanonicalPilotAuth({connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,provisioningMaterial:randomBytes(32),provisioningPublicKey:registrar.publicKey,provisioningDelivery:createProvisioningCapture(m=>{provisionCodes.set(m.email,m.otp);return true;}),membershipProofKey:randomBytes(32),eligibilityPublicKey:records.publicKey,membershipDelivery:createMembershipCapture(m=>{membershipCodes.set(m.purpose+':'+m.email,m.otp);return true;}),clock:()=>now});
+  core=await createCanonicalPilotAuth({connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,provisioningMaterial:randomBytes(32),provisioningDelivery:createProvisioningCapture(m=>{provisionCodes.set(m.email,m.otp);return true;}),membershipProofKey:randomBytes(32),membershipDelivery:createMembershipCapture(m=>{membershipCodes.set(m.purpose+':'+m.email,m.otp);return true;}),clock:()=>now});
   live=await openHttp(core);
-  const institutionId=oid(),otherSchool=oid(),departmentId=oid();
+  const institutionId=oid(),otherSchool=oid(),departmentId=oid(),foreignOwner=generateKeyPairSync('ed25519');
+  await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,provisioning:registrar.publicKey,eligibility:records.publicKey,departmentIds:[departmentId],now});
+  await registerFixtureSchool(core,{platform,institutionId:otherSchool,owner:foreignOwner.publicKey,now});
   const fresh=actor=>{now+=30000;return totp(actor.seed,Math.floor(now/30000));};
   async function createOwner(inst,email){
    const setup=await core.prepareOwner({institutionId:inst,email}),seed=seedFromBase32(setup.setupKey),password=randomBytes(24).toString('base64url');seeds.push(seed);
    const receipt=(key,purpose)=>{const payload={institutionId:inst,email,ceremonyId:setup.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL,purpose};return {payload,signature:sign(null,proofPayload(payload),key.privateKey).toString('base64url')};};
-   const value=await core.bootstrapOwner(setup.handle,{approval:receipt(school,'institution-owner-approval'),possession:receipt(mail,'mailbox-owner-possession'),password,authenticatorCode:totp(seed,Math.floor(now/30000))});
+   const value=await core.bootstrapOwner(setup.handle,{approval:receipt(inst===otherSchool?foreignOwner:school,'institution-owner-approval'),possession:receipt(mail,'mailbox-owner-possession'),password,authenticatorCode:totp(seed,Math.floor(now/30000))});
    const actor={email,seed,password,identityId:value.identityId,client:live.client()};
    assert.equal((await actor.client.call('login',{email,password,authenticatorCode:fresh(actor)})).status,200);return actor;
   }

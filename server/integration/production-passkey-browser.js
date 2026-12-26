@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 // Actual Chromium WebAuthn + canonical v3 Mongo HTTP routes. No production
 // deployment, browser credential export, private-key reads or provider sends.
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),http=require('node:http');
@@ -22,11 +23,12 @@ async function main(){
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const origin='http://localhost:'+server.address().port;
-  let now=Date.now();const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now,passkeyOrigin:origin};
+  let now=Date.now();const platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now,passkeyOrigin:origin};
   core=await createCanonicalPilotAuth(config);
   app=createCanonicalPilotHttp({core,origin});
   const institutionId=String(new mongoose.Types.ObjectId()),email='passkey-owner@example.invalid',password=randomBytes(24).toString('base64url');
+  await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,now});
   const setup=await core.prepareOwner({institutionId,email});seed=seedFromBase32(setup.setupKey);
   const fields={institutionId,email,ceremonyId:setup.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL};
   const receipt=(keys,purpose)=>{const payload={...fields,purpose};return {payload,signature:sign(null,proofPayload(payload),keys.privateKey).toString('base64url')};};

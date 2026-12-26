@@ -9,7 +9,7 @@ function fixture(){
  const host='cluster-fixture.example.mongodb.net';
  const env={NODE_ENV:'production',GRS_CANONICAL_PILOT_MODE:'preflight',GRS_PILOT_ORIGIN:'https://grs-pilot-fixture.onrender.com',GRS_PILOT_ATLAS_HOST:host,GRS_PILOT_APP_URI:mockUri('mongodb+srv',PRINCIPAL,host,DATABASE,'?retryWrites=true&w=majority'),
  GRS_PILOT_SESSION_KEY:hex(),GRS_PILOT_MFA_KEY:hex(),GRS_PILOT_CEREMONY_KEY:hex(),GRS_PILOT_EMAIL_PROOF_KEY:hex(),GRS_PILOT_RATE_KEY:hex(),GRS_PILOT_MARKER:hex()};
- const manifest={database:DATABASE,principal:PRINCIPAL,migrationPrincipal:MIGRATOR,schemaVersion:6,markerDigest:createHash('sha256').update('grs:pilot:preflight:v6:'+env.GRS_PILOT_MARKER).digest('hex'),state:'planned',
+ const manifest={database:DATABASE,principal:PRINCIPAL,migrationPrincipal:MIGRATOR,schemaVersion:7,markerDigest:createHash('sha256').update('grs:pilot:preflight:v7:'+env.GRS_PILOT_MARKER).digest('hex'),state:'planned',
  collections:Object.fromEntries(Object.entries(CATALOG).map(([n,indexes])=>[n,{indexes:structuredClone(indexes),validatorMode:'strict-error'}])),
  permissions:Object.fromEntries(Object.keys(CATALOG).map(n=>[n,runtimeActions(n)]))};
  return {env,manifest};

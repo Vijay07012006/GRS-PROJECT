@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),http=require('node:http');
 const {randomBytes,generateKeyPairSync,sign}=require('node:crypto'),mongoose=require('mongoose');
 const {openDisposable,closeDisposable}=require('../identity/production-migration-disposable');
@@ -15,8 +16,8 @@ async function main(){
  try{
   const {db,connection,marker}=fixture;await migrate(connection,marker);
   let app;server=http.createServer((req,res)=>app(req,res));await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-  const origin='http://localhost:'+server.address().port,now=Date.now(),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),captured=new Map();
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:createOwnerMailboxCapture({capture:message=>{captured.set(message.email,message.otp);return true;}}),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
+  const origin='http://localhost:'+server.address().port,now=Date.now(),platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),captured=new Map();
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),mailboxProofKey:randomBytes(32),mailboxPrivateKey:mail.privateKey,mailboxDelivery:createOwnerMailboxCapture({capture:message=>{captured.set(message.email,message.otp);return true;}}),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
   core=await createCanonicalPilotAuth(config);app=createCanonicalPilotHttp({core,origin});
   stage='browser';browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
   let external=0,errors=0;page.on('pageerror',()=>errors++);page.on('request',r=>{const u=new URL(r.url());if(['http:','https:'].includes(u.protocol)&&u.origin!==origin)external++;});
@@ -24,6 +25,7 @@ async function main(){
   async function reflow(){for(const width of [320,390,768,1280]){await page.setViewportSize({width,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));}await page.setViewportSize({width:390,height:844});}
   await reflow();
   const institutionId=String(new mongoose.Types.ObjectId()),email='ui-owner@example.invalid',password=randomBytes(24).toString('base64url');
+  await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,now});
   stage='prepare';await page.getByLabel('Institution reference').fill(institutionId);await page.getByLabel('Owner email').fill(email);await page.getByRole('button',{name:'Begin secure setup'}).click();await page.getByRole('button',{name:'Request code'}).waitFor();
   const cookies=await context.cookies();assert(cookies.some(c=>c.name===COOKIE.ceremony&&c.httpOnly&&c.secure&&c.sameSite==='Strict'));assert(cookies.some(c=>c.name===COOKIE.ceremonyCsrf&&!c.httpOnly&&c.secure));
   assert.equal(await page.evaluate(n=>document.cookie.includes(n+'='),COOKIE.ceremony),false);

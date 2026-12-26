@@ -1,0 +1,4 @@
+.account-fixture-shell{display:block;min-height:100svh}.account-fixture-main{max-width:950px!important;margin:auto}
+.account-fixture-header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:20px}.account-fixture-header>div{min-width:0;flex:1 1 min(100%,260px)}
+.account-fixture-header h1{font-size:clamp(26px,4vw,40px);line-height:1.15;margin:0}.account-fixture-header p:not(.grs-eyebrow){color:var(--muted);margin:8px 0 0}
+.account-fixture-card{max-width:760px;display:grid;gap:12px}.account-fixture-card h2{font-size:clamp(20px,3vw,27px);margin:0;line-height:1.2}.account-fixture-card p{color:var(--muted);margin:0}.account-fixture-card .grs-form input,.account-fixture-card .grs-form select{font-size:16px}.account-fixture-operations{display:grid;gap:16px;min-width:0}

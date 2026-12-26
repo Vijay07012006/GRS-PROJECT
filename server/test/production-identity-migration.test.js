@@ -14,12 +14,14 @@ test('every catalog collection has closed BSON validator; private credentials se
  for(const banned of ['passwordHash','mfaCipher','role','institutionId','passkeys'])assert(!Object.hasOwn(account,banned));
  assert.deepEqual(validatorFor('pilot_memberships').$jsonSchema.properties.role.enum,['Triage','Resolver','Supervisor','Auditor']);
  assert.equal(validatorFor('pilot_credentials').$jsonSchema.properties.passwordHash.maxLength,60);
- assert.deepEqual(validatorFor('pilot_owner_ceremonies').$or.map(x=>x.state),['prepared','claimed',{$in:['completed','failed']}]);
+ assert.deepEqual(validatorFor('pilot_owner_ceremonies').$or.map(x=>x.state),['prepared','claimed','completed','failed']);
  assert(CATALOG.pilot_owner_ceremonies.some(i=>i.expireAfterSeconds===0));
  assert.equal(schemaDigest(),schemaDigest());assert.match(schemaDigest(),/^[a-f0-9]{64}$/);
  const name='grs_test_'+randomBytes(12).toString('hex'),runtime=roleContract(name,'runtime'),migration=roleContract(name,'migration');
  assert.deepEqual(runtime.privileges.find(p=>p.resource.collection==='pilot_migration_marker').actions,['find']);
  assert.deepEqual(runtime.privileges.find(p=>p.resource.collection==='pilot_audit').actions,['find','insert']);
+ assert.deepEqual(runtime.privileges.find(p=>p.resource.collection==='pilot_governance_receipts').actions,['find','insert']);
+ assert.deepEqual(runtime.privileges.find(p=>p.resource.collection==='pilot_grievance_events').actions,['find','insert']);
  assert(!runtime.privileges.some(p=>p.actions.includes('createIndex')));
  assert(!migration.privileges.some(p=>p.actions.some(a=>['dropCollection','dropDatabase','bypassDocumentValidation','grantRole','createUser'].includes(a))));
  assert.throws(()=>roleContract('grs_production_pilot','runtime'),/refused/);

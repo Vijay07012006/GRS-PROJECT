@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,randomInt,createHmac,timingSafeEqual,generateKeyPairSync,sign}=require('node:crypto');
 const bcrypt=require('bcrypt'),mongoose=require('mongoose');
@@ -16,8 +17,8 @@ test('migrated canonical authentication, independent owner proof, actual persist
  try{
   const {db,connection,marker}=fixture;
   await migrate(connection,marker);
-  let now=Date.now(),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
+  let now=Date.now(),platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
   core=await createCanonicalPilotAuth(config);otherCore=await createCanonicalPilotAuth(config);
   const signature=(keys,payload)=>({payload,signature:sign(null,proofPayload(payload),keys.privateKey).toString('base64url')});
   async function prepare(institutionId,email){
@@ -31,10 +32,12 @@ test('migrated canonical authentication, independent owner proof, actual persist
    const stored=mockDigest(otp),inboxCode=otp;
    assert(timingSafeEqual(stored,mockDigest(inboxCode)));
    key.fill(0);stored.fill(0);
-   const approval=signature(school,{...fields,purpose:'institution-owner-approval'}),possession=signature(mail,{...fields,purpose:'mailbox-owner-possession'});
+   const approval=signature(institutionId===b?schoolB:school,{...fields,purpose:'institution-owner-approval'}),possession=signature(mail,{...fields,purpose:'mailbox-owner-possession'});
    return {setup,credential,seed,request:{approval,possession,password:credential,authenticatorCode:totp(seed,Math.floor(now/30000))}};
   }
   const a=oid(),b=oid(),foreign=oid(),emailA='owner-a@example.invalid',emailB='owner-b@example.invalid';
+  const schoolB=generateKeyPairSync('ed25519');
+  await registerFixtureSchool(core,{platform,institutionId:a,owner:school.publicKey,now});await registerFixtureSchool(core,{platform,institutionId:b,owner:schoolB.publicKey,now});
   await assert.rejects(core.prepareOwner({institutionId:a,email:emailA,role:'InstitutionAdmin'}),deny);
   await assert.rejects(core.prepareOwner({institutionId:a,email:'real@example.org'}),deny);
   const bad=await prepare(a,emailA);

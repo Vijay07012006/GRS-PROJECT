@@ -1,4 +1,4 @@
-# Canonical non-owner account provisioning (synthetic v6)
+# Canonical non-owner account provisioning (synthetic v7)
  
 This service creates a unique global identity and credentials, **not** a staff, student, or owner role. Only an independent Ed25519 preauthorization for the exact canonical reserved email, school, non-owner purpose and unique random approval ID is accepted for five minutes. The signer is distinct from the owner, mailbox and student eligibility keys. School owner grant/authority and account must remain active; their revisions are fenced at each step. An existing global account always refuses new provisioning; it must authenticate through the existing login/recovery workflow.
 

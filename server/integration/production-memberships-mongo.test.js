@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,generateKeyPairSync,sign,createCipheriv}=require('node:crypto'),bcrypt=require('bcrypt'),mongoose=require('mongoose');
 const {openDisposable,closeDisposable}=require('../identity/production-migration-disposable');
@@ -14,11 +15,12 @@ test('owned migrated canonical membership services: staff proof/replay/role and 
  const fixture=await openDisposable();let core,other;const seeds=[];
  try{
   const {connection,marker,db}=fixture;await migrate(connection,marker);
-  let now=Date.now();const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519');
+  let now=Date.now();const platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519');
   const capture=[],delivery=createMembershipCapture(async msg=>{capture.push({...msg});return true;});
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,membershipProofKey:randomBytes(32),membershipDelivery:delivery,eligibilityPublicKey:registrar.publicKey,clock:()=>now};
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,membershipProofKey:randomBytes(32),membershipDelivery:delivery,clock:()=>now};
   core=await createCanonicalPilotAuth(config);other=await createCanonicalPilotAuth(config);
   const org=String(oid()),foreign=String(oid()),dept=String(oid());
+  await registerFixtureSchool(core,{platform,institutionId:org,owner:school.publicKey,eligibility:registrar.publicKey,departmentIds:[dept],now});
   const email='school-owner@example.invalid',setup=await core.prepareOwner({institutionId:org,email}),ownerSeed=fromBase32(setup.setupKey),pw=randomBytes(24).toString('base64url');seeds.push(ownerSeed);
   const fields={institutionId:org,email,ceremonyId:setup.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL};
   const signOwner=(keys,purpose)=>{const payload={...fields,purpose};return {payload,signature:sign(null,proofPayload(payload),keys.privateKey).toString('base64url')};};

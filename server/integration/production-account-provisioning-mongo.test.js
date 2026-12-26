@@ -1,4 +1,5 @@
 'use strict';
+const {registerFixtureSchool}=require('./canonical-registry-fixture');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,generateKeyPairSync,sign}=require('node:crypto');
 const mongoose=require('mongoose');
@@ -10,17 +11,18 @@ const {provisioningPayload,createProvisioningCapture,TTL}=require('../identity/p
 const {totp}=require('../identity/mfa-crypto');
 const oid=()=>new mongoose.Types.ObjectId(),deny=e=>['AUTH_UNAVAILABLE','THROTTLED','OWNER_BOOTSTRAP_UNAVAILABLE'].includes(e?.code);
 function fromBase32(value){let acc=0,n=0;const bytes=[];for(const c of value){acc=(acc<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);n+=5;if(n>=8){n-=8;bytes.push((acc>>>n)&255);}}return Buffer.from(bytes);}
-test('canonical non-owner provisioning v6: durable proof, role isolation, revocation, rollback and concurrent takeover defense',async()=>{
+test('canonical non-owner provisioning v7: durable proof, role isolation, revocation, rollback and concurrent takeover defense',async()=>{
  const fixture=await openDisposable();let core,other;const seeds=[];
  try{
   const {connection,marker,db}=fixture;await migrate(connection,marker);let now=Date.now();
-  const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519');
+  const platform=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519');
   const capture=[],delivery=createProvisioningCapture(m=>{capture.push(m);return true;});
-  const cfg={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,provisioningMaterial:randomBytes(32),provisioningDelivery:delivery,provisioningPublicKey:registrar.publicKey,clock:()=>now};
+  const cfg={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,provisioningMaterial:randomBytes(32),provisioningDelivery:delivery,clock:()=>now};
   await assert.rejects(createCanonicalPilotAuth({...cfg,provisioningPublicKey:school.publicKey}),deny);
   await assert.rejects(createCanonicalPilotAuth({...cfg,provisioningMaterial:cfg.sessionKey}),deny);
   core=await createCanonicalPilotAuth(cfg);other=await createCanonicalPilotAuth(cfg);
-  const inst=String(oid()),ownerEmail='owner@example.invalid',setup=await core.prepareOwner({institutionId:inst,email:ownerEmail}),ownerSeed=fromBase32(setup.setupKey),pw=randomBytes(24).toString('base64url');seeds.push(ownerSeed);
+  const inst=String(oid());await registerFixtureSchool(core,{platform,institutionId:inst,owner:school.publicKey,provisioning:registrar.publicKey,now});
+  const ownerEmail='owner@example.invalid',setup=await core.prepareOwner({institutionId:inst,email:ownerEmail}),ownerSeed=fromBase32(setup.setupKey),pw=randomBytes(24).toString('base64url');seeds.push(ownerSeed);
   function ownProof(key,purpose){const payload={institutionId:inst,email:ownerEmail,ceremonyId:setup.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL,purpose};return {payload,signature:sign(null,proofPayload(payload),key.privateKey).toString('base64url')};}
   await core.bootstrapOwner(setup.handle,{approval:ownProof(school,'institution-owner-approval'),possession:ownProof(mail,'mailbox-owner-possession'),password:pw,authenticatorCode:totp(ownerSeed,Math.floor(now/30000))});
   const p=core.accountProvisioning,o=other.accountProvisioning;

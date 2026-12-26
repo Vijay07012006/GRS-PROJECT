@@ -5,7 +5,7 @@ const {proofPayload,PROOF_TTL}=require('./production-owner-proof');
 const {isOwnerMailboxCapture}=require('../notifications/canonical-owner-mailbox-delivery');
 const {isPilotBrevoRehearsal}=require('../notifications/canonical-brevo-sandbox');
 const MAX_ATTEMPTS=5,DAY=86400000,PURPOSE='mailbox-owner-possession';
-function createOwnerMailboxIssuer({privateKey,publicKey,material,delivery,collection,ready,time,txn,limit,readCeremony,deny,oid}){
+function createOwnerMailboxIssuer({privateKey,publicKey,material,delivery,collection,ready,time,txn,limit,readCeremony,registry,deny,oid}){
  if(privateKey?.type!=='private'||privateKey.asymmetricKeyType!=='ed25519'||publicKey?.type!=='public'||publicKey.asymmetricKeyType!=='ed25519'||
  !createPublicKey(privateKey).export({type:'spki',format:'der'}).equals(publicKey.export({type:'spki',format:'der'}))||!Buffer.isBuffer(material)||material.length!==32||(!isOwnerMailboxCapture(delivery)&&!isPilotBrevoRehearsal(delivery)))throw Error('Mailbox issuer unavailable');
  const key=Buffer.from(material),rows=()=>collection('owner_mailbox_proofs');
@@ -16,6 +16,7 @@ function createOwnerMailboxIssuer({privateKey,publicKey,material,delivery,collec
  const eq=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
  const fail=()=>deny('OWNER_BOOTSTRAP_UNAVAILABLE');
  async function currentPrepared(p,s,now){
+  await registry.signer(s,p.institutionId,'owner',now);
   const row=await collection('owner_ceremonies').findOne({_id:p._id,ceremonyId:p.ceremonyId,institutionId:p.institutionId,email:p.email,state:'prepared',consumedAt:null,expiresAt:{$gt:new Date(now)}},{session:s});
   if(!row||!syntheticKey(row.email))fail();
  }

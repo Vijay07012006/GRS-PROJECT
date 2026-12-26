@@ -1,7 +1,7 @@
 'use strict';
 const {createHash,verify}=require('node:crypto');
 const {catalogDigest,VERSION,SCOPE}=require('./private-pilot-catalog');
-const IDENTITY_SCOPE='private-identity-pilot-v6',TTL=7*86400000;
+const IDENTITY_SCOPE='private-identity-pilot-v7',TTL=7*86400000;
 const PURPOSES=Object.freeze({
  registry:{purpose:'school-registry-verified',claim:'registered-institution-and-records-officer',digest:'registryDigest'},
  provider:{purpose:'provider-live-delivery-reviewed',claim:'verified-live-sender-and-delivery-policy',digest:'providerDigest'},
@@ -16,14 +16,14 @@ function proposalBytes(p){
  if(!exact(p,PROPOSAL_FIELDS)||p.scope!==IDENTITY_SCOPE||p.schemaVersion!==VERSION||p.catalogDigest!==catalogDigest()||
  ![p.bindingDigest,p.registryDigest,p.providerDigest,p.privacyDigest].every(hex)||typeof p.origin!=='string'||!/^https:\/\/grs-pilot(?:-[a-z0-9]+)*\.onrender\.com$/.test(p.origin)||
  typeof p.approvalId!=='string'||!/^[A-Z0-9][A-Z0-9-]{7,63}$/.test(p.approvalId)||!time(p.issuedAt)||!time(p.expiresAt)||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>TTL)refuse();
- return Buffer.from(JSON.stringify(['grs:private-identity-proposal:v6',...PROPOSAL_FIELDS.map(k=>p[k])]),'utf8');
+ return Buffer.from(JSON.stringify(['grs:private-identity-proposal:v7',...PROPOSAL_FIELDS.map(k=>p[k])]),'utf8');
 }
 const proposalDigest=p=>createHash('sha256').update(proposalBytes(p)).digest('hex');
 function evidenceBytes(p){
  if(!exact(p,['purpose','claim','proposalDigest','recordDigest','issuedAt','expiresAt'])||
  !Object.values(PURPOSES).some(r=>r.purpose===p.purpose&&r.claim===p.claim)||!hex(p.proposalDigest)||!hex(p.recordDigest)||
  !time(p.issuedAt)||!time(p.expiresAt)||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>TTL)refuse();
- return Buffer.from(JSON.stringify(['grs:private-identity-evidence:v6',p.purpose,p.claim,p.proposalDigest,p.recordDigest,p.issuedAt,p.expiresAt]),'utf8');
+ return Buffer.from(JSON.stringify(['grs:private-identity-evidence:v7',p.purpose,p.claim,p.proposalDigest,p.recordDigest,p.issuedAt,p.expiresAt]),'utf8');
 }
 // Evidence verifier only, never an activation capability. A signed review
 // receipt is not an actual registry/provider check or real-runtime mount.

@@ -37,15 +37,15 @@ function readPrivatePilotConfig(env,kind,operation=''){
  if(!['retryWrites','w','tls','authSource'].every(k=>seen.has(k)))refuse();
  const base={kind,origin:origin.origin,host:env.GRS_PILOT_ATLAS_HOST,uri:raw,marker:env.GRS_PILOT_MARKER,approvalId:env.GRS_PILOT_APPROVAL_ID,releasePublicKey:publicKey(env.GRS_PILOT_RELEASE_PUBLIC_KEY)};
  if(kind==='runtime'){
-  if(env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_HEALTH_ONLY_V6'||env.RENDER!=='true'||env.RENDER_EXTERNAL_URL!==base.origin||
+  if(env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_HEALTH_ONLY_V7'||env.RENDER!=='true'||env.RENDER_EXTERNAL_URL!==base.origin||
     !hex(env.GRS_PILOT_ACTIVATION_KEY)||!hex(env.GRS_PILOT_HEALTH_KEY)||new Set([base.marker,env.GRS_PILOT_ACTIVATION_KEY,env.GRS_PILOT_HEALTH_KEY]).size!==3)refuse();
   const port=Number(env.PORT);if(typeof env.PORT!=='string'||! /^[1-9][0-9]{3,4}$/.test(env.PORT)||!Number.isInteger(port)||port<1024||port>65535)refuse();
   const config=Object.freeze({...base,activationKey:env.GRS_PILOT_ACTIVATION_KEY,healthKey:env.GRS_PILOT_HEALTH_KEY,proxyIps:proxyIps(env.GRS_PILOT_TRUSTED_PROXY_IPS),port});BRAND.add(config);return config;
  }
- if(!['init','certify','inspect'].includes(operation)||env.GRS_PILOT_MIGRATION_CONFIRMATION!=={init:'CREATE_EMPTY_PRIVATE_PILOT_V6',inspect:'INSPECT_PRIVATE_PILOT_V6',certify:'CERTIFY_PRIVATE_HEALTH_ONLY_V6'}[operation]||
+ if(!['init','certify','inspect'].includes(operation)||env.GRS_PILOT_MIGRATION_CONFIRMATION!=={init:'CREATE_EMPTY_PRIVATE_PILOT_V7',inspect:'INSPECT_PRIVATE_PILOT_V7',certify:'CERTIFY_PRIVATE_HEALTH_ONLY_V7'}[operation]||
  (operation!=='certify'&&env.GRS_PILOT_RELEASE_CERTIFICATE!==undefined))refuse();
  const config=Object.freeze({...base,operation,certificate:env.GRS_PILOT_RELEASE_CERTIFICATE});BRAND.add(config);return config;
 }
-const activationDigest=value=>{if(!hex(value))refuse();return createHash('sha256').update('grs:private-pilot-activation:v6:'+value).digest('hex');};
+const activationDigest=value=>{if(!hex(value))refuse();return createHash('sha256').update('grs:private-pilot-activation:v7:'+value).digest('hex');};
 const isPrivatePilotConfig=(value,kind)=>BRAND.has(value)&&value.kind===kind;
 module.exports={readPrivatePilotConfig,activationDigest,isPrivatePilotConfig};

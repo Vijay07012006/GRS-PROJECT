@@ -50,9 +50,10 @@ function createMembershipCapture(capture){
  CAPTURE.add(transport);return transport;
 }
 const isMembershipCapture=transport=>CAPTURE.has(transport);
-function createPilotMemberships({material,delivery,eligibilityPublicKey,collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,currentAccount,deny,oid,objectId,password}={}){
+function createPilotMemberships({material,delivery,registry,collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,currentAccount,deny,oid,objectId,password}={}){
  if(!Buffer.isBuffer(material)||material.length!==32||!isMembershipCapture(delivery)||[collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,currentAccount,deny,oid,objectId,password].some(fn=>typeof fn!=='function'))bad();
- const verifyEligibility=eligibilityVerifier(eligibilityPublicKey),key=Buffer.from(material),c=collection;
+ if(typeof registry?.school!=='function'||typeof registry?.department!=='function'||typeof registry?.signer!=='function')bad();
+ const key=Buffer.from(material),c=collection;
  const fail=()=>deny('AUTH_UNAVAILABLE');
  const toId=v=>{if(!id(v))fail();return objectId(v);};
  const meta=['currentPassword','authenticatorCode'];
@@ -88,6 +89,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   if(!currentAccount(a,now)||!await c('credentials').findOne({identityId:a._id,active:true},{session:s,projection:{_id:1}}))fail();return a;
  }
  async function owner(org,identityId,s,now,expected,alreadyFenced=false){
+  await registry.school(s,org,now);
   const a=alreadyFenced?await c('accounts').findOne({_id:identityId,disabled:false},{session:s}):await fenceAccount({_id:identityId},s,now);
   if(!currentAccount(a,now))fail();
   const base={institutionId:org,identityId:a._id,active:true,verifiedAt:{$lte:new Date(now)},revision:{$lt:Number.MAX_SAFE_INTEGER},fence:{$lt:Number.MAX_SAFE_INTEGER}};
@@ -109,10 +111,12 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   try{
    const recipient=purpose===STAFF?row.targetEmail:row.email,prefix=purpose===STAFF?'member':'student';
    await limit(prefix+'-email-day',recipient,3,time(),86400000);await limit(prefix+'-global-day','global',30,time(),86400000);
+   await txn(s=>purpose===STUDENT?registry.department(s,row.institutionId,row.departmentId,time(),false):registry.school(s,row.institutionId,time(),false));
    if(challengeAlive(row.challenge,time()))status=(await delivery.send({email:recipient,purpose,otp,expiresAt:row.challenge.expiresAt}))?.status;
   }catch{}
   await ready();return txn(async s=>{
    const now=time(),accepted=status==='accepted'&&challengeAlive(row.challenge,now);
+   if(purpose===STUDENT)await registry.department(s,row.institutionId,row.departmentId,now);else await registry.school(s,row.institutionId,now);
    const result=await c(name).findOneAndUpdate({...inboxMatch(row),...challengeMatch(row),...(purpose===STAFF?{open:true}:{})},{$set:{state:accepted?'awaiting_code':'delivery_failed',updatedAt:new Date(now),...(!accepted&&purpose===STAFF?{open:false,closedAt:new Date(now)}:{})},$inc:{revision:1},...(!accepted?{$unset:{'challenge.digest':''}}:{})},{session:s,returnDocument:'after'});
    if(!result)fail();return purpose===STAFF?publicInvite(result):pendingDTO(result);
   });
@@ -175,6 +179,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   const initial=await txn(s=>session(s,bearer,csrf,time()));
   let prepared;
   const row=await withFresh(bearer,csrf,b,'student-start',6,async(s,a,now)=>{
+   await registry.department(s,org,department,now);
    if(!same(a._id,initial.a._id)||a.canonicalEmail!==initial.a.canonicalEmail||await c('enrollments').findOne({institutionId:org,identityId:a._id},{session:s,projection:{_id:1}}))fail();
    // School must have active canonical owner; candidate department remains
    // untrusted until the independent signed eligibility decision.
@@ -190,6 +195,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   validate(b,['institutionId','departmentId','pendingId','code']);if(!id(b.institutionId)||!id(b.departmentId)||!id(b.pendingId)||!codeOK(b.code))fail();
   const result=await withFresh(bearer,csrf,b,'student-verify',10,async(s,a,now)=>{
    const p=await c('pending').findOne({_id:toId(b.pendingId),institutionId:toId(b.institutionId),departmentId:toId(b.departmentId)},{session:s});
+   if(!p)fail();await registry.department(s,p.institutionId,p.departmentId,now);
    if(!currentPending(p,a)||p.state!=='awaiting_code'||!integer(p.revision)||!challengeAlive(p.challenge,now))fail();
    const correct=matchesEmailChallenge(key,ctx(p,STUDENT),p.challenge,b.code,now),attempts=p.challenge.attempts+1,closed=!correct&&attempts>=MAX_ATTEMPTS;
    const set={'challenge.attempts':attempts,updatedAt:new Date(now),...(correct?{state:'email_verified',emailVerifiedAt:new Date(now),'challenge.consumedAt':now}:closed?{state:'locked'}:{})};
@@ -201,12 +207,13 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   validate(b,['institutionId','departmentId','pendingId','expectedRevision','eligibility']);if(!id(b.institutionId)||!id(b.departmentId)||!id(b.pendingId)||!integer(b.expectedRevision))fail();
   return withFresh(bearer,csrf,b,'student-review',10,async(s,a,now)=>{
    const org=toId(b.institutionId),p=await c('pending').findOne({_id:toId(b.pendingId),institutionId:org,departmentId:toId(b.departmentId)},{session:s});
+   if(!p)fail();await registry.department(s,p.institutionId,p.departmentId,now);
    if(!reviewable(p,now)||p.revision!==b.expectedRevision||same(p.identityId,a._id)||p.email===a.canonicalEmail)fail();
    const g=await owner(org,a._id,s,now,null,true),recipient=await fenceAccount({_id:p.identityId},s,now);
    if(!currentPending(p,recipient))fail();
-   const evidence=verifyEligibility(b.eligibility,p,now),d=b.eligibility?.payload;
-   if(!evidence||!decisionOK(d.decision,d.reason))fail();
-   const review={reviewerId:a._id,authorityGrantId:g.grant._id,authorityGrantVerifiedAt:g.grant.verifiedAt,authorityGrantRevision:g.grant.revision,reviewerMembershipId:g.authority._id,reviewerMembershipVerifiedAt:g.authority.verifiedAt,reviewerMembershipRevision:g.authority.revision,reviewerSessionVersion:a.sessionVersion,actorRole:'InstitutionAdmin',decision:d.decision,reason:d.reason,reviewedRevision:p.revision,reviewedEmailVerifiedAt:p.emailVerifiedAt,decidedAt:new Date(now),eligibilityProofDigest:evidence};
+   const signer=await registry.signer(s,org,'eligibility',now),evidence=eligibilityVerifier(signer.key)(b.eligibility,p,now),d=b.eligibility?.payload;
+   if(!evidence||d.issuedAt<signer.row.createdAt.valueOf()||!decisionOK(d.decision,d.reason))fail();
+   const review={reviewerId:a._id,authorityGrantId:g.grant._id,authorityGrantVerifiedAt:g.grant.verifiedAt,authorityGrantRevision:g.grant.revision,reviewerMembershipId:g.authority._id,reviewerMembershipVerifiedAt:g.authority.verifiedAt,reviewerMembershipRevision:g.authority.revision,reviewerSessionVersion:a.sessionVersion,actorRole:'InstitutionAdmin',decision:d.decision,reason:d.reason,reviewedRevision:p.revision,reviewedEmailVerifiedAt:p.emailVerifiedAt,decidedAt:new Date(now),eligibilityProofDigest:evidence,eligibilitySignerId:signer.row._id,eligibilitySignerRevision:signer.row.revision};
    const next=await c('pending').findOneAndUpdate({...inboxMatch(p),...challengeMatch(p),identityId:p.identityId,emailRevision:p.emailRevision,sessionVersion:p.sessionVersion,review:{$exists:false},activationReceipt:{$exists:false}},{$set:{state:d.decision==='approve'?'review_approved':'review_denied',review,updatedAt:new Date(now)},$inc:{revision:1}},{session:s,returnDocument:'after'});
    if(!next)fail();await audit(s,'student_reviewed',d.decision==='approve'?'success':'denied',now,a._id,org,p.identityId);return pendingDTO(next);
   });
@@ -215,9 +222,10 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   validate(b,['institutionId','departmentId','pendingId','expectedRevision','eligibility']);if(!id(b.institutionId)||!id(b.departmentId)||!id(b.pendingId)||!integer(b.expectedRevision))fail();
   return withFresh(bearer,csrf,b,'student-activate',8,async(s,a,now)=>{
    const org=toId(b.institutionId),p=await c('pending').findOne({_id:toId(b.pendingId),institutionId:org,departmentId:toId(b.departmentId)},{session:s}),r=p?.review;
+   if(!p)fail();await registry.department(s,p.institutionId,p.departmentId,now);
    if(!currentPending(p,a)||p.state!=='review_approved'||p.revision!==b.expectedRevision||p.activationReceipt||!proofReceipt(p)||reviewDTO(p,now,true)?.state!=='review_approved'||!dateOK(r?.decidedAt,now)||
    now>=r.decidedAt.valueOf()+ACTIVATION_WINDOW_MS||same(r.reviewerId,a._id)||r.decision!=='approve'||r.reason!=='enrollment_verified')fail();
-   const digest=verifyEligibility(b.eligibility,p,now,r.reviewedRevision);
+   const signer=await registry.signer(s,org,'eligibility',now,true,{signerId:r.eligibilitySignerId,signerRevision:r.eligibilitySignerRevision}),digest=eligibilityVerifier(signer.key)(b.eligibility,p,now,r.reviewedRevision);
    if(!digest||digest!==r.eligibilityProofDigest||b.eligibility.payload.decision!=='approve')fail();
    const g=await owner(org,r.reviewerId,s,now);
    if(g.a.sessionVersion!==r.reviewerSessionVersion||!same(g.grant._id,r.authorityGrantId)||!same(g.authority._id,r.reviewerMembershipId)||g.grant.verifiedAt.valueOf()!==r.authorityGrantVerifiedAt.valueOf()||
@@ -232,6 +240,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   if(!exact(b,['institutionId','kind'])||!id(b.institutionId)||!['staff','student'].includes(b.kind)||!tokenOK(bearer))fail();await ready();
   return txn(async s=>{
    const now=time(),{a}=await session(s,bearer,undefined,now),org=toId(b.institutionId),staff=b.kind==='staff';
+   await registry.school(s,org,now,false);
    const relation=await c(staff?'memberships':'enrollments').findOne({institutionId:org,identityId:a._id,active:true,revokedAt:null},{session:s});
    if(!relation||!dateOK(relation.verifiedAt,now)||!integer(relation.revision))fail();
    const row=staff?await c('invites').findOne({_id:relation.sourceInvitationId,institutionId:org,state:'accepted',targetIdentityId:a._id},{session:s}):await c('pending').findOne({_id:relation.sourcePendingId,institutionId:org,state:'enrollment_activated',departmentId:relation.departmentId,identityId:a._id},{session:s});
@@ -242,6 +251,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
     row.revision!==r.acceptedRevision+1||!same(row.issuerGrantId,relation.issuerGrantId)||!same(row.issuerMembershipId,relation.issuerMembershipId)||row.issuerGrantRevision!==relation.issuerGrantRevision||row.issuerMembershipRevision!==relation.issuerMembershipRevision)fail();
     return {institutionId:b.institutionId,identityId:String(a._id),role:relation.role,membershipId:String(relation._id),revision:relation.revision};
    }
+   await registry.department(s,org,relation.departmentId,now,false);
    const r=row.activationReceipt;
    if(!r||!same(r.enrollmentId,relation._id)||!same(r.identityId,a._id)||r.approvedRevision!==relation.approvedRevision||row.revision!==r.approvedRevision+1||r.activatedAt?.valueOf()!==relation.verifiedAt.valueOf()||
    reviewDTO(row,now,true)?.state!=='enrollment_activated'||!same(row.review.reviewerId,relation.reviewerId)||!same(row.review.authorityGrantId,relation.reviewAuthorityGrantId)||!same(row.review.reviewerMembershipId,relation.reviewerMembershipId))fail();
@@ -253,7 +263,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
   return withFresh(bearer,csrf,b,'member-revoke',10,async(s,a,now)=>{
    const org=toId(b.institutionId),name=b.kind==='staff'?'memberships':'enrollments';await owner(org,a._id,s,now,null,true);
    const row=await c(name).findOne({_id:toId(b.relationId),institutionId:org,active:true,revokedAt:null,revision:b.expectedRevision},{session:s});
-   if(!row||same(row.identityId,a._id))fail();await fenceAccount({_id:row.identityId},s,now);
+   if(!row||same(row.identityId,a._id))fail();if(b.kind==='student')await registry.department(s,org,row.departmentId,now);await fenceAccount({_id:row.identityId},s,now);
    const result=await c(name).updateOne({_id:row._id,institutionId:org,active:true,revokedAt:null,revision:b.expectedRevision},{$set:{active:false,revokedAt:new Date(now),updatedAt:new Date(now)},$inc:{revision:1,fence:1}},{session:s});
    if(result.modifiedCount!==1)fail();await audit(s,'membership_revoked','success',now,a._id,org,row.identityId);
    return {status:'revoked',institutionId:b.institutionId,relationId:b.relationId,revision:b.expectedRevision+1};
@@ -265,6 +275,7 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
    const now=time(),{a}=await session(s,bearer,undefined,now),org=toId(b.institutionId);
    const r=await c(staff?'invites':'pending').findOne({_id:toId(staff?b.invitationId:b.pendingId),institutionId:org,...(staff?{}:{departmentId:toId(b.departmentId)})},{session:s});
    if(!r)fail();
+   if(staff)await registry.school(s,org,now,false);else await registry.department(s,org,r.departmentId,now,false);
    const recipient=staff?same(r.targetIdentityId,a._id)&&r.targetEmail===a.canonicalEmail&&(!r.verifiedIdentityId||same(r.verifiedIdentityId,a._id)&&r.verifiedEmailRevision===a.emailRevision&&r.verifiedSessionVersion===a.sessionVersion):currentPending(r,a);
    if(!recipient){
     const grant=await c('owner_grants').findOne({institutionId:org,identityId:a._id,active:true},{session:s});

@@ -5,10 +5,14 @@ const {readPilotEmailConfig,ENV_NAMES}=require('./production-email-config');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const idx=(key,unique=false,extra={})=>({key,unique,...extra});
-// Planned canonical v6 namespace; deliberately not the Mongoose fixture
+// Planned canonical v7 namespace; deliberately not the Mongoose fixture
 // collection names. Every collection must have explicit schema and indexes
 // provisioned by a separate migration principal before an adapter is written.
 const CATALOG=Object.freeze({
+ pilot_institutions:[],
+ pilot_departments:[idx({institutionId:1,_id:1})],
+ pilot_school_signers:[idx({institutionId:1,purpose:1,revision:1},true),idx({institutionId:1,purpose:1},true,{partialFilterExpression:{active:true}}),idx({fingerprint:1},true)],
+ pilot_governance_receipts:[idx({commandId:1},true),idx({institutionId:1,createdAt:1})],
  pilot_accounts:[idx({canonicalEmail:1},true)],
  pilot_owner_ceremonies:[idx({handleDigest:1},true),idx({ceremonyId:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_owner_mailbox_proofs:[idx({ceremonyRecordId:1},true),idx({challengeId:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
@@ -26,6 +30,8 @@ const CATALOG=Object.freeze({
  pilot_sessions:[idx({tokenDigest:1},true),idx({identityId:1,sessionVersion:1}),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_audit:[idx({institutionId:1,createdAt:1,_id:1})],
  pilot_rate_limits:[idx({keyHash:1,windowStart:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
+ pilot_grievances:[idx({institutionId:1,studentId:1,_id:-1}),idx({institutionId:1,assigneeId:1,_id:-1}),idx({institutionId:1,state:1,_id:-1}),idx({institutionId:1,_id:-1})],
+ pilot_grievance_events:[idx({institutionId:1,caseId:1,revision:1},true)],
  pilot_migration_marker:[]
 });
 const KEY_NAMES=['GRS_PILOT_SESSION_KEY','GRS_PILOT_MFA_KEY','GRS_PILOT_CEREMONY_KEY','GRS_PILOT_EMAIL_PROOF_KEY','GRS_PILOT_RATE_KEY','GRS_PILOT_MARKER'];
@@ -46,7 +52,7 @@ function configCheck(env){
  if(!seen.has('retryWrites')||!seen.has('w'))return null;
  let email;try{email=readPilotEmailConfig(env);}catch{return null;}
  // No actual config value enters output or report.
- return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v6:'+env.GRS_PILOT_MARKER).digest('hex')};
+ return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v7:'+env.GRS_PILOT_MARKER).digest('hex')};
 }
 function indexEqual(a,b){
  // Field ordering matters for Mongo compound keys. No sparse, collation,
@@ -57,14 +63,14 @@ function indexEqual(a,b){
 }
 function runtimeActions(name){
  if(name==='pilot_migration_marker')return ['find'];
- if(name==='pilot_audit')return ['find','insert'];
+ if(['pilot_audit','pilot_governance_receipts','pilot_grievance_events'].includes(name))return ['find','insert'];
  if(name==='pilot_sessions'||name==='pilot_rate_limits')return ['find','insert','update','remove'];
  return ['find','insert','update'];
 }
 function sameSet(a,b){return Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(x=>a.includes(x));}
 function catalogCheck(manifest,config){
  if(!config||!exact(manifest,['database','principal','migrationPrincipal','schemaVersion','markerDigest','state','collections','permissions'])||
- manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==6||
+ manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==7||
  manifest.markerDigest!==config.markerDigest||manifest.state!=='planned'||!exact(manifest.collections,Object.keys(CATALOG))||!exact(manifest.permissions,Object.keys(CATALOG)))return false;
  return Object.entries(CATALOG).every(([name,indexes])=>{
   const c=manifest.collections[name];return exact(c,['indexes','validatorMode'])&&c.validatorMode==='strict-error'&&Array.isArray(c.indexes)&&c.indexes.length===indexes.length&&

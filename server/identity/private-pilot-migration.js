@@ -14,7 +14,7 @@ async function runPrivateMigration(env,operation,{connect,clock=Date.now}={}){
   if(operation==='init'){
    if((await db.listCollections({},{nameOnly:true}).toArray()).length!==0)refuse();
    const marker={_id:MARKER_ID,schemaVersion:VERSION,syntheticOnly:false,state:'initializing',scope:SCOPE,approvalId:config.approvalId,atlasHost:config.host,replicaSet,origin:config.origin,bindingDigest:bindingDigest(config,replicaSet),catalogDigest:catalogDigest(),createdAt:new Date(now()),provisionedAt:null,readyAt:null};
-   // First collection is exclusive reservation. Partial or existing v1-v5
+   // First collection is exclusive reservation. Partial or existing v1-v6
    // namespace refuses on rerun; this utility never deletes or upgrades.
    await db.createCollection(MARKER,{validator:plannedValidator(MARKER),validationLevel:'strict',validationAction:'error'});
    await db.collection(MARKER).insertOne(marker);

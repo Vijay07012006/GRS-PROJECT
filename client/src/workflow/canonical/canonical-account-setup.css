@@ -1,0 +1,7 @@
+.grs-account-setup{max-width:720px}.grs-account-setup>.grs-form{padding-top:2px}
+.grs-account-private{min-width:0;display:grid;gap:14px;padding:clamp(12px,3vw,20px);border:1px solid var(--line,#dce5e4);border-radius:10px;background:var(--bg,#f4f7f6)}
+.grs-account-private h3{margin:0;font-size:18px;color:var(--ink,#102d35)}.grs-account-private p{font-size:13px;margin:0;color:var(--muted,#597076)}
+.grs-account-qr{min-width:0;display:grid;place-items:center}.grs-account-qr .auth-qr{display:block;width:min(100%,300px);height:auto;border-radius:5px;background:#fff}
+.grs-account-private>.grs-form input[readonly]{font-family:ui-monospace,monospace;font-size:14px}.grs-account-revoke{justify-self:start}
+.grs-account-setup .grs-canonical-receipt:focus-visible{outline:3px solid var(--accent,#0e7565);outline-offset:3px}
+@media(max-width:520px){.grs-account-revoke,.grs-account-setup>.grs-primary{justify-self:stretch}.grs-account-private>.grs-buttons>button{flex:1 1 100%}}
