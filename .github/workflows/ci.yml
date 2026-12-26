@@ -34,7 +34,9 @@ jobs:
       - name: Verify isolated legacy and edge browser builds
         run: npm run test:edge-assets --prefix client
       - name: Verify edge runtime context and request bridge contracts
-        run: node --test server/identity/edge-preview-context.test.js edge/edge-request-bridge.test.mjs
+        run: node --test server/identity/edge-preview-context.test.js server/identity/edge-quota-queue.test.js edge/edge-request-bridge.test.mjs
+      - name: Verify route-sensitive edge browser header contract
+        run: node --test edge/edge-canonical-browser-header-plan.test.mjs
       - name: Verify fixed compiled edge asset loader
         run: node -e "if(require('./server/identity/edge-preview-assets.js').readEdgeAssets().assetPaths.length!==2)process.exit(1)"
       - name: Verify exact owned HTTPS mapping and certificate
@@ -47,7 +49,7 @@ jobs:
           npm audit --prefix client --audit-level=high
   mongo-replica-set:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 50
     env:
       COMPOSE_PROJECT_NAME: grs-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -88,6 +90,8 @@ jobs:
         run: node --test edge/edge-production-bridge.integration.test.mjs
       - name: Verify scoped synthetic edge governance on owned CI Mongo
         run: node --test server/integration/production-edge-fixture-mongo.test.js
+      - name: Verify independent synthetic operator proof and read-once mailbox on owned CI Mongo
+        run: node --test server/integration/production-edge-operator-mongo.test.js
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
       - name: Verify full canonical backup and restore
@@ -98,12 +102,12 @@ jobs:
           npm run build --prefix client
           npm run build:demo --prefix client
           cd client && npx --no-install vite build --config vite.preview.config.js
+      - name: Build exact isolated edge assets
+        run: npm run build:edge-preview --prefix client
+      - name: Verify actual dedicated edge runtime gate and canonical dispatch on owned CI Mongo
+        run: node --test server/integration/edge-preview-runtime-mongo.test.js
       - name: Install locked Chromium test browser
         run: cd server && npx --no-install playwright install --with-deps chromium
-      - name: Verify exact HTTPS signed edge browser transport
-        run: node --test edge/edge-https-browser.test.mjs
-      - name: Verify actual edge bridge HTTPS browser with owned CI Mongo
-        run: node --test edge/edge-https-browser.integration.test.mjs
       - name: Isolated browser workflow verification
         run: npm run test:browser --prefix server
       - name: Build and smoke-test release container
@@ -133,6 +137,12 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/v2/context")" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/auth/session")" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://wrong.example.invalid' "http://$addr/api/student/login")" = 403
+      - name: Verify exact HTTPS signed edge browser transport
+        run: node --test edge/edge-https-browser.test.mjs
+      - name: Verify actual edge bridge HTTPS browser with owned CI Mongo
+        run: node --test edge/edge-https-browser.integration.test.mjs
+      - name: Verify full actual canonical edge browser workflows
+        run: node --test --test-concurrency=1 edge/edge-canonical-browser.integration.test.mjs
       - name: Remove this run's disposable test resources
         if: always()
         run: docker compose -f compose.integration.yml down --volumes

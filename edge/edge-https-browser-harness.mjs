@@ -126,7 +126,7 @@ export async function exerciseHttpsBrowser({chromium,executablePath,fixture}){
   // DNS lookup, system proxy modification, or global certificate bypass.
   proxy=await openLocalMapping(host,edge.address().port,sockets);
   browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),proxy:{server:'http://127.0.0.1:'+proxy.address().port},args:[
-   '--host-resolver-rules=MAP * ~NOTFOUND','--ignore-certificate-errors-spki-list='+tls.pin,
+   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--ignore-certificate-errors-spki-list='+tls.pin,
    '--disable-background-networking','--disable-sync','--disable-component-update'
   ]});
   context=await browser.newContext({ignoreHTTPSErrors:false,serviceWorkers:'block'});
@@ -156,5 +156,10 @@ export async function exerciseHttpsBrowser({chromium,executablePath,fixture}){
   assert.equal((await localOriginSend(origin,policy,captured.url,captured.init)).status,403);
   assert.equal(dispatches,4);assert.equal(await fixture.inspect(),4);
   return {signedBrowserRequests:dispatches,secureContext:true,virtualRp:true,distinctCookies:3};
- }finally{await context?.close();await browser?.close();for(const socket of sockets)socket.destroy();await close(proxy);await close(edge);await close(origin);await tls.close();await fixture.close();}
+ }finally{
+  let failures=0;const attempt=async fn=>{try{await fn();}catch{failures++;}};
+  await attempt(()=>context?.close());await attempt(()=>browser?.close());for(const socket of sockets)await attempt(()=>socket.destroy());
+  await attempt(()=>close(proxy));await attempt(()=>close(edge));await attempt(()=>close(origin));await attempt(()=>tls.close());await attempt(()=>fixture.close());
+  if(failures)throw Error('EDGE_BROWSER_FIXTURE_CLEANUP_REFUSED');
+ }
 }

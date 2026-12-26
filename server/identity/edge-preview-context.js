@@ -3,6 +3,7 @@
 // Existing canonical, hosted and local contexts are deliberately untouched.
 const {createHash,createHmac,randomBytes,generateKeyPairSync,timingSafeEqual}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const {createEdgeQuotaQueue}=require('./edge-quota-queue');
 const {readEdgePreviewConfig,isEdgePreviewConfig,edgePreviewMaterial,DATABASE,APP_USER,MIGRATION_USER}=require('../config/edge-preview-config');
 const {EDGE_CATALOG,MARKER,MARKER_ID,NONCE,QUOTA,NONCE_TTL_MS,edgeValidator,rolePlan,assertObservedEdgePrivileges,markerContract,assertMarker,assertObservedEdgeCatalog,quotaPlan,catalogDigest}=require('./edge-preview-catalog');
 const CONTEXT=new WeakMap(),DISPOSABLE=/^grs_edge_runtime_test_[a-f0-9]{24}$/,PORT=27029,CI_URI='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true&retryWrites=false&retryReads=false';
@@ -94,35 +95,44 @@ async function migrateEdgePreview(env){
 }
 async function verifyEdgePreviewMigration(env){let connection;try{const config=readEdgePreviewConfig(env,'migration');connection=await connect(config,'migration');const m={connection,config,closed:false};await principal(m);await marker(m);await observeCatalog(connection.db,true);return Object.freeze({status:'independently-observed-empty-ready',syntheticOnly:true,catalogDigest:catalogDigest(),releaseApproved:false});}catch{refuse();}finally{await connection?.close().catch(()=>{});}}
 async function ready(m){if(m.closed)refuse();await principal(m);await marker(m);if(m.fixture)await observeCatalog(m.connection.db);if(m.closed)refuse();}
-function meta(context,connection,origin){const m=CONTEXT.get(context);if(!m||m.closed||m.connection!==connection||origin!==undefined&&origin!==m.config.externalOrigin)refuse();return m;}
+function meta(context,connection,origin){const m=CONTEXT.get(context);if(!m||m.closed||m.closing||m.connection!==connection||origin!==undefined&&origin!==m.config.externalOrigin)refuse();return m;}
 function isEdgePreviewContext(context,connection,origin){try{meta(context,connection,origin);return true;}catch{return false;}}
-async function assertEdgePreviewContext(context,connection,origin){try{const m=meta(context,connection,origin);await ready(m);return m.config.externalOrigin;}catch{refuse();}}
+async function assertEdgePreviewContext(context,connection,origin){try{const m=meta(context,connection,origin);await ready(m);if(m.closing)refuse();return m.config.externalOrigin;}catch{refuse();}}
 function edgePreviewConfig(context,connection){return meta(context,connection).config;}
 function edgePreviewContextMaterial(context,connection,name){const m=meta(context,connection);if(!['seed','access','operator'].includes(name))refuse();return edgePreviewMaterial(m.config,name);}
 function edgePreviewPolicy(context,connection){const c=meta(context,connection).config;return {policy:Object.freeze({keyIdHex:c.keyIdHex,externalOrigin:c.externalOrigin,backendOrigin:c.backendOrigin,opaqueSubjectAliasHex:c.opaqueSubjectAliasHex,accessAudienceDigestHex:c.accessAudienceDigestHex}),publicKeySpki:new Uint8Array(Buffer.from(c.publicSpki,'base64url'))};}
 function edgePreviewAdmissionStores(context,connection){
  const m=meta(context,connection);
  return Object.freeze({async reserveQuota(input){
-  let session;try{if(!exact(input,['subjectAlias','method','asset','now'])||input.subjectAlias!==m.config.opaqueSubjectAliasHex||!['GET','POST'].includes(input.method)||typeof input.asset!=='boolean'||input.asset&&input.method!=='GET'||!Number.isSafeInteger(input.now)||Math.abs(stamp()-input.now)>5000)refuse();
-   await ready(m);const rows=quotaPlan(m.config,input.asset?'asset':'general',input.now);session=await connection.startSession();session.startTransaction({readConcern:{level:'snapshot'},writeConcern:WC,readPreference:'primary',maxCommitTimeMS:OP_MS});await marker(m,'ready',session);
+  let request;try{if(m.closed||m.closing||!exact(input,['subjectAlias','method','asset','now'])||input.subjectAlias!==m.config.opaqueSubjectAliasHex||!['GET','POST'].includes(input.method)||typeof input.asset!=='boolean'||input.asset&&input.method!=='GET'||!Number.isSafeInteger(input.now)||Math.abs(stamp()-input.now)>5000)refuse();
+   request=Object.freeze({subjectAlias:input.subjectAlias,method:input.method,asset:input.asset,now:input.now});
+  }catch{return false;}
+  // One bounded local queue per branded context, shared across all store
+  // closures. Separate physical contexts still contend in Mongo and fail
+  // closed; no transaction retry, quota reset or guard bypass.
+  return m.quotaQueue.reserve(async()=>{
+   let session;try{if(m.closed||m.closing||Math.abs(stamp()-request.now)>5000)refuse();
+   await ready(m);if(m.closed||m.closing||Math.abs(stamp()-request.now)>5000)refuse();
+   const rows=quotaPlan(m.config,request.asset?'asset':'general',request.now);session=await connection.startSession();session.startTransaction({readConcern:{level:'snapshot'},writeConcern:WC,readPreference:'primary',maxCommitTimeMS:OP_MS});await marker(m,'ready',session);
    const table=connection.db.collection(QUOTA);
-   for(const {maxHits,...row} of rows){const filter={bucketDigest:row.bucketDigest,windowStart:row.windowStart},prior=await table.findOne(filter,{session,maxTimeMS:OP_MS});
+   for(const {maxHits,...row} of rows){if(m.closed||m.closing||Math.abs(stamp()-request.now)>5000)refuse();const filter={bucketDigest:row.bucketDigest,windowStart:row.windowStart},prior=await table.findOne(filter,{session,maxTimeMS:OP_MS});
     if(prior){const keys=['_id',...Object.keys(row),'hits'];if(!exact(prior,keys)||!Number.isSafeInteger(prior.hits)||prior.hits<1||prior.hits>=maxHits||prior.scope!==row.scope||prior.lane!==row.lane||prior.period!==row.period||!(prior.expiresAt instanceof Date)||prior.expiresAt.valueOf()!==row.expiresAt.valueOf())refuse();
      const result=await table.updateOne({...filter,_id:prior._id,hits:prior.hits},{$inc:{hits:1}},{session,maxTimeMS:OP_MS});if(result.matchedCount!==1||result.modifiedCount!==1)refuse();
     }else{const result=await table.insertOne({...row,hits:1},{session});if(!result.insertedId)refuse();}
    }
-   if(Math.abs(stamp()-input.now)>5000)refuse();await session.commitTransaction();return !m.closed&&Math.abs(stamp()-input.now)<=5000;
+   if(m.closed||m.closing||Math.abs(stamp()-request.now)>5000)refuse();await session.commitTransaction();return !m.closed&&!m.closing&&Math.abs(stamp()-request.now)<=5000;
   }catch{return false;}finally{if(session){if(session.inTransaction())await session.abortTransaction().catch(()=>{});await session.endSession().catch(()=>{});}}
+  });
  },async reserveNonce(record){
-  try{if(!exact(record,['keyId','nonceDigest','receivedAt','expiresAt'])||record.keyId!==m.config.keyIdHex||!hex(record.nonceDigest)||!(record.receivedAt instanceof Date)||!(record.expiresAt instanceof Date)||!Number.isSafeInteger(record.receivedAt.valueOf())||record.expiresAt.valueOf()-record.receivedAt.valueOf()!==NONCE_TTL_MS||Math.abs(stamp()-record.receivedAt.valueOf())>5000)refuse();
-   await ready(m);if(Math.abs(stamp()-record.receivedAt.valueOf())>5000)refuse();
+  try{if(m.closed||m.closing||!exact(record,['keyId','nonceDigest','receivedAt','expiresAt'])||record.keyId!==m.config.keyIdHex||!hex(record.nonceDigest)||!(record.receivedAt instanceof Date)||!(record.expiresAt instanceof Date)||!Number.isSafeInteger(record.receivedAt.valueOf())||record.expiresAt.valueOf()-record.receivedAt.valueOf()!==NONCE_TTL_MS||Math.abs(stamp()-record.receivedAt.valueOf())>5000)refuse();
+   await ready(m);if(m.closed||m.closing||Math.abs(stamp()-record.receivedAt.valueOf())>5000)refuse();
    const _id=new (require('mongoose').Types.ObjectId)(),result=await connection.db.collection(NONCE).insertOne({_id,keyId:record.keyId,nonceDigest:record.nonceDigest,receivedAt:new Date(record.receivedAt),expiresAt:new Date(record.expiresAt)},{writeConcern:WC});
-   return !m.closed&&result?.acknowledged===true&&result.insertedId?.equals(_id)===true&&Math.abs(stamp()-record.receivedAt.valueOf())<=5000;
+   return !m.closed&&!m.closing&&result?.acknowledged===true&&result.insertedId?.equals(_id)===true&&Math.abs(stamp()-record.receivedAt.valueOf())<=5000;
   }catch{return false;}
  }});
 }
-function issueContext(m){const context=Object.freeze({scope:'private-synthetic-edge-preview'});CONTEXT.set(context,m);return context;}
-async function closeContext(context,m){if(m.closed)return;m.closed=true;CONTEXT.delete(context);await m.connection.close();}
+function issueContext(m){m.quotaQueue=createEdgeQuotaQueue();const context=Object.freeze({scope:'private-synthetic-edge-preview'});CONTEXT.set(context,m);return context;}
+async function closeContext(context,m){if(m.closed)return;m.closing=true;m.closed=true;CONTEXT.delete(context);await m.quotaQueue.close();await m.connection.close();}
 async function openEdgePreviewContext(env){let connection;try{const config=readEdgePreviewConfig(env,'runtime');connection=await connect(config,'runtime');const m={config,connection,closed:false};await ready(m);const context=issueContext(m);return {context,connection,config,close:()=>closeContext(context,m)};}catch{await connection?.close().catch(()=>{});refuse();}}
 function syntheticConfig(pair,fixtureAccessAudience){const pub=pair.publicKey.export({type:'spki',format:'der'}),hex=()=>randomBytes(32).toString('hex'),host='fixture.synthetic.mongodb.net',uri=user=>['mongodb+srv:','//',user,':',randomBytes(24).toString('base64url'),'@',host,'/',DATABASE,'?retryWrites=true&w=majority&tls=true&authSource=admin&readPreference=primary'].join('');
  const env={NODE_ENV:'production',GRS_EDGE_EXTERNAL_ORIGIN:'https://fixture.synthetic-account.workers.dev',GRS_EDGE_BACKEND_ORIGIN:'https://grs-canonical-edge-preview-fixture.onrender.com',GRS_EDGE_ATLAS_HOST:host,GRS_EDGE_REPLICA_SET:'atlas-fixture-shard-0',GRS_EDGE_PUBLIC_SPKI:pub.toString('base64url'),GRS_EDGE_KEY_ID:createHash('sha256').update(pub).digest('hex'),GRS_EDGE_AUDIENCE_DIGEST:createHash('sha256').update(fixtureAccessAudience,'utf8').digest('hex'),GRS_EDGE_SUBJECT_ALIAS:hex(),GRS_EDGE_MARKER:hex(),GRS_EDGE_FIXTURE_SEED:hex()};
@@ -136,7 +146,7 @@ async function openDisposableEdgePreviewContext(){
  const container=ciBoundary(),fixture={container,name:'grs_edge_runtime_test_'+randomBytes(12).toString('hex')},pair=generateKeyPairSync('ed25519'),fixtureAccessAudience=randomBytes(32).toString('hex'),configs=syntheticConfig(pair,fixtureAccessAudience);let migration,connection;
  try{migration=await connect(configs.migration,'migration',fixture);await initialize({connection:migration,config:configs.migration,fixture,closed:false});await migration.close();migration=null;
   connection=await connect(configs.runtime,'runtime',fixture);const m={connection,config:configs.runtime,fixture,closed:false};await ready(m);const context=issueContext(m);
-  return {context,connection,config:configs.runtime,fixtureSigningPrivateKey:pair.privateKey,fixtureAccessAudience,async assertExistingMigrationRefused(){if(m.closed||ciBoundary()!==fixture.container)refuse();let previous;try{previous=await connect(configs.migration,'migration',fixture);const candidate={connection:previous,config:configs.migration,fixture,closed:false};await principal(candidate);await marker(candidate);try{await initialize(candidate);}catch(e){if(e?.message!=='EDGE_PREVIEW_CONTEXT_REFUSED')refuse();await marker(candidate);return true;}refuse();}finally{await previous?.close().catch(()=>{});}},async reopen(){if(m.closed||ciBoundary()!==fixture.container)refuse();let next;try{next=await connect(m.config,'runtime',fixture);const secondary={connection:next,config:m.config,fixture,closed:false};await ready(secondary);const token=issueContext(secondary);return {context:token,connection:next,config:m.config,close:()=>closeContext(token,secondary)};}catch{await next?.close().catch(()=>{});refuse();}},async close({drop=false}={}){if(m.closed)return;if(drop){try{if(ciBoundary()!==fixture.container)refuse();await ready(m);if(await connection.db.dropDatabase()!==true||(await connection.db.listCollections({},{nameOnly:true}).toArray()).length!==0)refuse();}catch{refuse();}finally{await closeContext(context,m);}}else await closeContext(context,m);}};
+  return {context,connection,config:configs.runtime,fixtureSigningPrivateKey:pair.privateKey,fixtureAccessAudience,async assertExistingMigrationRefused(){if(m.closed||ciBoundary()!==fixture.container)refuse();let previous;try{previous=await connect(configs.migration,'migration',fixture);const candidate={connection:previous,config:configs.migration,fixture,closed:false};await principal(candidate);await marker(candidate);try{await initialize(candidate);}catch(e){if(e?.message!=='EDGE_PREVIEW_CONTEXT_REFUSED')refuse();await marker(candidate);return true;}refuse();}finally{await previous?.close().catch(()=>{});}},async reopen(){if(m.closed||ciBoundary()!==fixture.container)refuse();let next;try{next=await connect(m.config,'runtime',fixture);const secondary={connection:next,config:m.config,fixture,closed:false};await ready(secondary);const token=issueContext(secondary);return {context:token,connection:next,config:m.config,close:()=>closeContext(token,secondary)};}catch{await next?.close().catch(()=>{});refuse();}},async close({drop=false}={}){if(m.closed||m.closing)return;m.closing=true;await m.quotaQueue.close();if(drop){try{if(ciBoundary()!==fixture.container)refuse();await ready(m);if(await connection.db.dropDatabase()!==true||(await connection.db.listCollections({},{nameOnly:true}).toArray()).length!==0)refuse();}catch{refuse();}finally{await closeContext(context,m);}}else await closeContext(context,m);}};
  }catch{await migration?.close().catch(()=>{});await connection?.close().catch(()=>{});refuse();}
 }
 module.exports={migrateEdgePreview,verifyEdgePreviewMigration,openEdgePreviewContext,openDisposableEdgePreviewContext,isEdgePreviewContext,assertEdgePreviewContext,edgePreviewConfig,edgePreviewContextMaterial,edgePreviewPolicy,edgePreviewAdmissionStores};

@@ -27,6 +27,7 @@ async function createEdgeFixtureMaterial(context,connection){
   return fixture;
  }catch{seed?.fill(0);refuse();}
 }
+function isEdgeFixtureMaterial(fixture,context,connection,origin){const bound=FIXTURES.get(fixture);return Boolean(bound&&bound.context===context&&bound.connection===connection&&bound.origin===origin&&isEdgePreviewContext(context,connection,origin));}
 async function ensureEdgeFixtureSchool(core,context,connection,fixture){
  try{
   const bound=FIXTURES.get(fixture);if(!bound||bound.context!==context||bound.connection!==connection||!isEdgeCanonicalPilotAuth(core,context,connection,bound.origin))refuse();
@@ -45,4 +46,4 @@ async function ensureEdgeFixtureSchool(core,context,connection,fixture){
   return Object.freeze({syntheticOnly:true,institutionId,departmentId,emails:fixtureEmails});
  }catch{refuse();}
 }
-module.exports={createEdgeFixtureMaterial,ensureEdgeFixtureSchool,fixtureEmails};
+module.exports={createEdgeFixtureMaterial,isEdgeFixtureMaterial,ensureEdgeFixtureSchool,fixtureEmails};

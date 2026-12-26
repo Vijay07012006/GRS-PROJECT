@@ -21,6 +21,14 @@ test('CI-only actual edge context migration, quota all-or-none and durable nonce
   assert.equal(await s.reserveQuota({...q(),asset:true}),false);
   const fixed=q();assert.equal(await s.reserveQuota(fixed),true);
   const table=db.collection(QUOTA);assert.equal(await table.countDocuments({}),4);
+  // Distinct valid general/asset admissions in the SAME context, including
+  // independently obtained store closures, share one local serial queue.
+  // This is ordinary parallel browser loading, not a retry or fake storage.
+  const sameContext=api.edgePreviewAdmissionStores(context,connection);
+  assert.deepEqual(await Promise.all([s.reserveQuota({...fixed,method:'GET'}),sameContext.reserveQuota({...fixed,method:'GET',asset:true})]),[true,true]);
+  assert.equal(await table.countDocuments({}),6);
+  const beforeRace=await table.find({period:'day'}).toArray();assert.equal(beforeRace.length,2);assert(beforeRace.every(r=>r.hits===3));
+
   // Pin current bucket to cap just before admission; actual Mongo validator
   // accepts only bounded count. Reuse the bounded admitted timestamp within five seconds, so
   // a wall-clock minute rollover cannot reset the selected bucket.
