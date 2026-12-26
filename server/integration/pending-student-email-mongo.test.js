@@ -1,0 +1,72 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),{randomBytes}=require('node:crypto'),mongoose=require('mongoose');
+const Pending=require('../model/PendingStudentEmail'),College=require('../model/collage'),Unit=require('../model/InstitutionUnit');
+const {createPendingStudentEmailService}=require('../identity/pending-student-email-service');
+const {createPendingStudentEmailRepository}=require('../identity/pending-student-email-repository');
+const {TTL_MS,MAX_ATTEMPTS}=require('../identity/email-challenge');
+const oid=()=>String(new mongoose.Types.ObjectId());
+const denied=code=>e=>e?.code===code;
+const uri='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
+test('isolated Mongo pending proof CAS, tenant/dept fences, atomic budget and replay',async()=>{
+ const name='grs_test_'+randomBytes(12).toString('hex'),marker=randomBytes(16).toString('hex');let owned=false;
+ try{
+  await mongoose.connect(uri,{dbName:name,serverSelectionTimeoutMS:4000,autoIndex:false,autoCreate:false});
+  assert.equal(mongoose.connection.host,'127.0.0.1');assert.equal(mongoose.connection.port,27029);assert.equal(mongoose.connection.name,name);
+  assert.equal((await mongoose.connection.db.admin().command({hello:1})).setName,'grsrs');
+  assert.equal((await mongoose.connection.db.listCollections().toArray()).length,0);
+  await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
+  for(const model of [Pending,College,Unit]){await model.createCollection();await model.createIndexes();}
+  const org=oid(),otherOrg=oid(),campus=oid(),otherCampus=oid(),dept=oid(),otherDept=oid();
+  await College.insertMany([{_id:org,name:'Synthetic pending A',code:'SPD-A'},{_id:otherOrg,name:'Synthetic pending B',code:'SPD-B'}]);
+  await Unit.insertMany([{_id:campus,institutionId:org,kind:'campus',code:'BASE',name:'Synthetic campus A'},{_id:dept,institutionId:org,kind:'department',code:'CORE',name:'Synthetic department A',parentCampusId:campus},{_id:otherCampus,institutionId:otherOrg,kind:'campus',code:'BASE',name:'Synthetic campus B'},{_id:otherDept,institutionId:otherOrg,kind:'department',code:'CORE',name:'Synthetic department B',parentCampusId:otherCampus}]);
+  let now=Date.now();const key=randomBytes(32);
+  const service=()=>createPendingStudentEmailService(createPendingStudentEmailRepository({marker}),{key,clock:()=>now});
+  const a=service(),b=service();
+  const input=name=>({institutionId:org,departmentId:dept,email:name+'@example.invalid'});
+  const wrongMarker=marker==='0'.repeat(32)?'1'.repeat(32):'0'.repeat(32);
+  const wrongOwner=createPendingStudentEmailService(createPendingStudentEmailRepository({marker:wrongMarker}),{key,clock:()=>now});
+  await assert.rejects(wrongOwner.prepare(input('wrongmarker')),/owned disposable replica/);
+  assert.equal(await Pending.countDocuments({}),0);
+  await assert.rejects(a.prepare({...input('wrongdept'),departmentId:otherDept}),denied('INVALID_DEPARTMENT'));
+  await assert.rejects(a.prepare({...input('real'),email:'student@example.org'}),denied('INVALID_INPUT'));
+  const prepared=await a.prepare(input('correct'));
+  await assert.rejects(a.prepare(input('correct')),denied('PENDING_UNAVAILABLE'));
+  assert.equal((await Pending.findById(prepared.scope.pendingId).lean()).challenge,undefined);
+  assert.equal((await Pending.findById(prepared.scope.pendingId).lean()).email,undefined);
+  await assert.rejects(a.verify(prepared.scope,prepared.delivery.otp),denied('EMAIL_CODE_INVALID'));
+  assert.equal(await a.settle({...prepared.scope,institutionId:otherOrg},prepared.delivery.challengeId,'accepted'),false);
+  assert.equal(await a.settle({...prepared.scope,departmentId:otherDept},prepared.delivery.challengeId,'accepted'),false);
+  assert.equal(await a.settle(prepared.scope,randomBytes(24).toString('hex'),'accepted'),false);
+  assert.equal(await a.settle(prepared.scope,prepared.delivery.challengeId,'accepted'),true);
+  assert.equal(await a.settle(prepared.scope,prepared.delivery.challengeId,'accepted'),false);
+  const results=await Promise.allSettled([a.verify(prepared.scope,prepared.delivery.otp),b.verify(prepared.scope,prepared.delivery.otp)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.filter(r=>r.status==='rejected'&&r.reason?.code==='EMAIL_CODE_INVALID').length,1);
+  const row=await Pending.findById(prepared.scope.pendingId).select('+challenge').lean();
+  assert.equal(row.state,'email_verified');assert.equal(row.challenge.attempts,1);assert.equal(row.challenge.consumedAt,now);assert.equal(row.challenge.digest,undefined);
+  await assert.rejects(a.verify(prepared.scope,prepared.delivery.otp),denied('EMAIL_CODE_INVALID'));
+  const guesses=await a.prepare(input('guesses'));await a.settle(guesses.scope,guesses.delivery.challengeId,'accepted');
+  const wrong=guesses.delivery.otp==='000000'?'000001':'000000';
+  const attempts=await Promise.allSettled(Array.from({length:9},(_,i)=>(i%2?a:b).verify(guesses.scope,wrong)));
+  assert.equal(attempts.filter(r=>r.status==='rejected'&&r.reason?.code==='EMAIL_CODE_INVALID').length,9);
+  const locked=await Pending.findById(guesses.scope.pendingId).select('+challenge').lean();
+  assert.equal(locked.state,'locked');assert.equal(locked.challenge.attempts,MAX_ATTEMPTS);assert.equal(locked.challenge.digest,undefined);
+  await assert.rejects(a.verify(guesses.scope,guesses.delivery.otp),denied('EMAIL_CODE_INVALID'));
+  const failed=await a.prepare(input('failed'));assert.equal(await a.settle(failed.scope,failed.delivery.challengeId,'failed'),true);
+  assert.equal((await Pending.findById(failed.scope.pendingId).select('+challenge').lean()).challenge.digest,undefined);
+  await assert.rejects(a.verify(failed.scope,failed.delivery.otp),denied('EMAIL_CODE_INVALID'));
+  const expiry=await a.prepare(input('expiry'));await a.settle(expiry.scope,expiry.delivery.challengeId,'accepted');now+=TTL_MS;
+  await assert.rejects(a.verify(expiry.scope,expiry.delivery.otp),denied('EMAIL_CODE_INVALID'));
+  const other=await a.prepare({institutionId:otherOrg,departmentId:otherDept,email:'expiry@example.invalid'});
+  assert.equal(await a.settle({...other.scope,institutionId:org,departmentId:dept},other.delivery.challengeId,'accepted'),false);
+  assert.equal(await a.settle(other.scope,other.delivery.challengeId,'accepted'),true);
+  assert.deepEqual(await a.verify(other.scope,other.delivery.otp),{state:'email_verified'});
+  // Proving ownership must never create accounts or tenant memberships.
+  for(const collection of ['admins','students','workflowmemberships'])assert.equal(await mongoose.connection.db.collection(collection).countDocuments({}),0);
+  await Pending.collection.dropIndex('institutionId_1_email_1');
+  await assert.rejects(a.prepare(input('missing-index')),/unique index unavailable/);
+ }finally{
+  if(owned&&mongoose.connection.name===name&&/^grs_test_[a-f0-9]{24}$/.test(name)&&await mongoose.connection.db.collection('grs_test_owner').findOne({marker}))await mongoose.connection.dropDatabase();
+  await mongoose.disconnect();
+ }
+});

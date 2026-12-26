@@ -15,6 +15,34 @@ function startFixture(pass,mfa=false){
 async function stopFixture(){if(fixture){const old=fixture;fixture=null;await new Promise((resolve,reject)=>{if(old.exitCode!==null)return resolve();const timer=setTimeout(()=>reject(Error('Fixture shutdown timeout')),15000);old.once('exit',()=>{clearTimeout(timer);resolve();});old.kill('SIGTERM');});}}
 const waitVisible=locator=>locator.waitFor({state:'visible',timeout:15000});
 const assertNoOverflow=async page=>{const widths=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:window.innerWidth}));assert(widths.doc<=widths.viewport+2,'horizontal overflow '+widths.doc+'/'+widths.viewport);};
+// Explicit reflow matrix: narrow phone through ultrawide laptop. Check actual
+// grid/form control geometry, never hide horizontal overflow or log field data.
+const responsiveWidths=[320,390,600,768,1024,1280,1920];
+async function assertResponsive(page){
+ const old=page.viewportSize();
+ for(const width of responsiveWidths){
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await assertNoOverflow(page);
+  const outside=await page.locator('.grs-workspace button,.grs-workspace input:not([type=hidden]),.grs-workspace select,.grs-workspace textarea,.grs-landing a,.auth-shell input:not([type=hidden]),.auth-shell button').evaluateAll(nodes=>nodes.filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&(r.left<-2||r.right>innerWidth+2||r.width>innerWidth);}).length);
+  assert.equal(outside,0,'Visible controls must remain within horizontal viewport');
+ }
+ if(old)await page.setViewportSize(old);
+}
+async function assertConsentAlignment(page){
+ for(const width of responsiveWidths){
+  await page.setViewportSize({width,height:844});
+  const geometry=await page.locator('.grs-check-option').evaluate(label=>{
+   const input=label.querySelector('input[type=checkbox]'),span=label.querySelector('span'),a=label.getBoundingClientRect(),b=input.getBoundingClientRect(),c=span.getBoundingClientRect();
+   return {labelWidth:a.width,inputWidth:b.width,inputHeight:b.height,labelHeight:a.height,deltaX:c.left-b.right,deltaY:Math.abs(c.top-b.top)};
+  });
+  assert(geometry.inputWidth>=16&&geometry.inputWidth<=24&&geometry.inputHeight>=16&&geometry.inputHeight<=24,'Native consent checkbox size');
+  assert(geometry.deltaX>=4&&geometry.deltaX<=20&&geometry.deltaY<=6&&geometry.labelHeight>=44,'Consent text must sit beside its checkbox and offer a usable target');
+  await assertNoOverflow(page);
+ }
+ await page.setViewportSize({width:390,height:844});
+}
+
 async function publicChecks(){
  stage='public static artifact inspection';
  const assetDir=path.join(__dirname,'../../client/dist-demo/assets'),js=(await fs.readdir(assetDir)).filter(name=>name.endsWith('.js'));assert(js.length>0);
@@ -26,7 +54,7 @@ async function publicChecks(){
  const context=await browser.newContext({viewport:{width:390,height:844}});const page=await context.newPage();
  let apiRequests=0,externalRequests=0,errors=0;page.on('request',r=>{const url=new URL(r.url());if(['http:','https:'].includes(url.protocol)&&url.origin!==staticOrigin)externalRequests++;if(url.pathname.startsWith('/api'))apiRequests++;});page.on('pageerror',()=>errors++);
  try{
-  await page.goto(staticOrigin);await waitVisible(page.getByRole('link',{name:/Explore interactive demo/}));assert.equal(await page.getByRole('link',{name:/sign in/i}).count(),0);
+  await page.goto(staticOrigin);await waitVisible(page.getByRole('link',{name:/Explore interactive demo/}));assert.equal(await page.getByRole('link',{name:/sign in/i}).count(),0);await assertResponsive(page);
   await page.getByRole('link',{name:/Explore interactive demo/}).click();await waitVisible(page.getByRole('heading',{name:'Grievance operations'}));
   await page.getByRole('link',{name:'Skip to case workspace'}).focus();await page.keyboard.press('Enter');assert(await page.getByRole('heading',{name:'Grievance operations'}).evaluate(e=>document.activeElement===e));
   const role=page.getByLabel('Explore a role');const entries=[['Student',3],['Triage',2],['Resolver',3],['Supervisor',5],['Auditor',5],['InstitutionAdmin',0]];
@@ -34,7 +62,7 @@ async function publicChecks(){
    stage='public fictional '+name+' role selection';await role.selectOption(name);stage='public fictional '+name+' role rows';
    if(count>0){await waitVisible(page.locator('.grs-list button').first());assert.equal(await page.locator('.grs-list button').count(),count);await page.locator('.grs-list button').first().click();await waitVisible(page.locator('.grs-detail h2'));if(name==='Auditor'){assert.equal(await page.getByText('Audit evidence',{exact:true}).count(),1);assert.equal(await page.locator('.grs-description').count(),0);}}
    else {await waitVisible(page.getByRole('heading',{name:'Institution settings',exact:true}).first());assert.equal(await page.locator('.grs-list button').count(),0);}
-   stage='public fictional '+name+' mobile layout';await assertNoOverflow(page);
+   stage='public fictional '+name+' responsive layout';await assertResponsive(page);
   }
   stage='public fictional student role reselect';await role.selectOption('Student');
   stage='public fictional create form open';await page.getByRole('button',{name:'+ New grievance',exact:true}).click();
@@ -93,7 +121,7 @@ async function protectedChecks(pass){
    await page.getByPlaceholder(student?'Enter your password':'Enter password',{exact:true}).fill(pass);
    await page.getByRole('button',{name:student?'Sign In to Portal':'Admin Login',exact:true}).click();
    await page.waitForURL('**/workflow');await waitVisible(page.getByLabel('Verified institution'));await page.getByLabel('Verified institution').locator('option:checked').filter({hasText:'Fictional North Campus'}).waitFor({state:'attached',timeout:15000});assert.match(await page.getByLabel('Verified institution').locator('option:checked').innerText(),/Fictional North Campus/);
-   await waitVisible(page.getByText('Staging environment',{exact:true}));assert.equal(await page.getByRole('link',{name:/Explore public demo/i}).count(),0);assert.equal(await page.getByText('Authenticated pilot',{exact:true}).count(),0);assert.equal(await page.getByText('PRIVATE PILOT',{exact:true}).count(),0);
+   await waitVisible(page.getByText('Staging environment',{exact:true}));await assertResponsive(page);assert.equal(await page.getByRole('link',{name:/Explore public demo/i}).count(),0);assert.equal(await page.getByText('Authenticated pilot',{exact:true}).count(),0);assert.equal(await page.getByText('PRIVATE PILOT',{exact:true}).count(),0);
    const cookies=await context.cookies();assert(cookies.some(c=>c.name==='grs_dev_session'&&c.httpOnly&&c.sameSite==='Strict'));assert.equal(await page.evaluate(()=>document.cookie.includes('grs_dev_session')),false);
    if(role==='InstitutionAdmin'){
     await waitVisible(page.getByRole('heading',{name:'Institution administration'}));assert.equal(await page.locator('.grs-list button').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
@@ -105,7 +133,7 @@ async function protectedChecks(pass){
      if(path.endsWith('/verify')){assert.deepEqual(route.request().postDataJSON(),{code:otp});verified++;testState='verified';}
      await route.fulfill({json:{state:testState,...(testState==='awaiting_code'?{expiresAt:Date.now()+600000,attemptsRemaining:5}:{})}});
     });
-    await page.getByRole('button',{name:'Staff memberships'}).click();await waitVisible(page.getByRole('heading',{name:'Email delivery verification'}));
+    await page.getByRole('button',{name:'Staff memberships'}).click();await waitVisible(page.getByRole('heading',{name:'Email delivery verification'}));await assertConsentAlignment(page);
     await page.getByLabel('Current account password',{exact:true}).fill(pass);await page.getByLabel('Fresh authenticator code',{exact:true}).fill('000000');
     assert.equal(await page.getByRole('button',{name:'Send test code',exact:true}).isEnabled(),false);
     await page.getByLabel('Send one real test email to the configured private mailbox.').check();await page.getByRole('button',{name:'Send test code',exact:true}).click();await waitVisible(page.getByLabel('Email verification code'));
@@ -139,15 +167,15 @@ async function protectedChecks(pass){
    assert.equal(await page.locator('#grs-current-password').count(),0);
    await page.locator('input[name="grs-theme"][value="dark"]').check();
    await page.locator('.grs-workspace[data-theme="dark"]').waitFor();
-   await assertNoOverflow(page);
+   await assertResponsive(page);
    if(student){await page.reload();await page.locator('.grs-workspace[data-theme="dark"]').waitFor();await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByRole('heading',{name:'Appearance',exact:true}));}
    await page.locator('input[name="grs-theme"][value="light"]').check();
    await page.locator('.grs-workspace[data-theme="light"]').waitFor();
-   await assertNoOverflow(page);assert.equal(errors,0);
+   await assertResponsive(page);assert.equal(errors,0);
    stage='protected sign-out '+role;await page.getByRole('button',{name:'Sign out'}).click();await page.waitForURL(protectedOrigin+'/');assert.equal((await context.cookies()).some(c=>c.name==='grs_dev_session'),false);
   }finally{await context.close();}
  }
- stage='protected recovery route';const page=await browser.newPage();try{await page.goto(protectedOrigin+'/recover-student');await waitVisible(page.getByRole('heading',{name:'Reset student password'}));}finally{await page.close();}
+ stage='protected recovery route';const page=await browser.newPage();try{await page.goto(protectedOrigin+'/recover-student');await waitVisible(page.getByRole('heading',{name:'Reset student password'}));await assertResponsive(page);}finally{await page.close();}
 }
 // Real browser enrollment and WebAuthn with a disposable, user-verified
 // Chromium virtual authenticator. Neither the QR nor its setup key is logged.
@@ -179,13 +207,13 @@ async function mfaAccountChecks(student){
   stage='virtual authenticator registration';
   const cdp=await ctx.newCDPSession(page);await cdp.send('WebAuthn.enable');const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   await page.getByRole('button',{name:'Register a passkey',exact:true}).click();const enroll=page.getByRole('form',{name:'Register a passkey'});
-  await enroll.getByLabel('Device label').fill('Synthetic virtual key');await enroll.getByLabel('Current password').fill(password);await enroll.getByLabel('Fresh authenticator code').fill(await fresh());
-  await enroll.getByRole('button',{name:'Verify and register',exact:true}).click();await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));
+  await enroll.getByLabel('Device label').fill('SyntheticVirtualDeviceLabel'.repeat(2));await enroll.getByLabel('Current password').fill(password);await enroll.getByLabel('Fresh authenticator code').fill(await fresh());
+  await enroll.getByRole('button',{name:'Verify and register',exact:true}).click();await waitVisible(page.getByText('SyntheticVirtualDeviceLabel'.repeat(2),{exact:true}));
   const authKeys=await cdp.send('WebAuthn.getCredentials',{authenticatorId});assert.equal(authKeys.credentials.length,1);
-  await assertNoOverflow(page);
+  await assertResponsive(page);
   stage='passkey sign-in';await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.waitForURL(origin+'/');await page.goto(origin+loginPath);
   await page.locator('#auth-email').fill(email);await page.getByRole('button',{name:'Sign in with a passkey',exact:true}).click();await page.waitForURL(origin+'/workflow');
-  await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));
+  await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByText('SyntheticVirtualDeviceLabel'.repeat(2),{exact:true}));
   stage='password change and session revocation';const currentCookie=(await ctx.cookies()).find(c=>c.name==='grs_dev_session');assert(currentCookie?.httpOnly);
   await page.locator('#grs-current-password').fill(password);await page.locator('#grs-new-password').fill(newPassword);await page.locator('#grs-confirm-password').fill(newPassword);await page.locator('#grs-password-code').fill(await fresh());
   await page.getByRole('button',{name:'Change password and sign out all sessions',exact:true}).click();await page.waitForURL(origin+loginPath);await waitVisible(page.getByText(/Password changed. Please sign in again/));
@@ -194,7 +222,7 @@ async function mfaAccountChecks(student){
   stage='new password login';await page.locator('#auth-email').fill(email);await page.locator('#auth-password').fill(newPassword);await page.getByRole('button',{name:student?'Sign In to Portal':'Admin Login',exact:true}).click();await waitVisible(page.getByRole('heading',{name:'Verify your sign-in'}));
   assert.equal(await page.locator('#auth-setup-key').count(),0);await page.locator('#auth-code').fill(await fresh());await page.getByRole('button',{name:'Verify and sign in',exact:false}).click();await page.waitForURL(origin+'/workflow');
   await page.getByRole('button',{name:'Account & security',exact:true}).click();await waitVisible(page.getByText('Password changed',{exact:true}));
-  stage='passkey removal';await waitVisible(page.getByText('Synthetic virtual key',{exact:true}));await page.getByRole('button',{name:'Remove',exact:true}).click();const removal=page.getByRole('form',{name:'Remove a passkey'});await removal.getByLabel('Current password').fill(newPassword);await removal.getByLabel('Fresh authenticator code').fill(await fresh());await removal.getByRole('button',{name:'Remove passkey and sign out',exact:true}).click();await page.waitForURL(origin+loginPath);
+  stage='passkey removal';await waitVisible(page.getByText('SyntheticVirtualDeviceLabel'.repeat(2),{exact:true}));await page.getByRole('button',{name:'Remove',exact:true}).click();const removal=page.getByRole('form',{name:'Remove a passkey'});await removal.getByLabel('Current password').fill(newPassword);await removal.getByLabel('Fresh authenticator code').fill(await fresh());await removal.getByRole('button',{name:'Remove passkey and sign out',exact:true}).click();await page.waitForURL(origin+loginPath);
   assert.equal((await ctx.cookies()).some(c=>c.name==='grs_dev_session'),false);assert.equal(errors,0);assert.equal(external,0);
   await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});await cdp.detach();
  }finally{secret?.fill(0);await ctx.close();await stopFixture();}
