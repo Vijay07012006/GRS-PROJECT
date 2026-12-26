@@ -29,6 +29,12 @@ jobs:
       - run: npm test --prefix server
       - name: Verify isolated signed-edge protocol and adapters
         run: node --test edge/edge-request-protocol.test.mjs edge/edge-worker-handler.test.mjs edge/origin-admission.test.mjs
+      - name: Verify independent edge configuration and catalog contracts
+        run: node --test server/identity/edge-preview-contract.test.js
+      - name: Verify isolated legacy and edge browser builds
+        run: npm run test:edge-assets --prefix client
+      - name: Verify combined synthetic signed-edge transport
+        run: node --test edge/signed-edge-combined.test.mjs
       - name: Audit production and development dependency trees
         run: |
           npm audit --prefix server --audit-level=high
@@ -64,6 +70,8 @@ jobs:
       - run: npm run test:integration --prefix server
       - name: Verify isolated signed-edge Mongo nonce replay boundary
         run: node --test edge/edge-disposable-nonce-store.integration.test.mjs
+      - name: Verify combined signed-edge transport with owned CI Mongo replay store
+        run: node --test edge/signed-edge-combined.integration.test.mjs
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
       - name: Verify full canonical backup and restore
