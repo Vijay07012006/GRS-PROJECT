@@ -62,6 +62,8 @@ jobs:
       - run: npm run test:integration --prefix server
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
+      - name: Verify full canonical backup and restore
+        run: node --test server/integration/canonical-backup-restore-mongo.test.js
       - name: Build production, fictional, and private preview UI
         run: |
           npm ci --prefix client --no-fund --no-audit
