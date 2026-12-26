@@ -9,7 +9,7 @@ function fixture(){
  const host='cluster-fixture.example.mongodb.net';
  const env={NODE_ENV:'production',GRS_CANONICAL_PILOT_MODE:'preflight',GRS_PILOT_ORIGIN:'https://grs-pilot-fixture.onrender.com',GRS_PILOT_ATLAS_HOST:host,GRS_PILOT_APP_URI:mockUri('mongodb+srv',PRINCIPAL,host,DATABASE,'?retryWrites=true&w=majority'),
  GRS_PILOT_SESSION_KEY:hex(),GRS_PILOT_MFA_KEY:hex(),GRS_PILOT_CEREMONY_KEY:hex(),GRS_PILOT_EMAIL_PROOF_KEY:hex(),GRS_PILOT_RATE_KEY:hex(),GRS_PILOT_MARKER:hex()};
- const manifest={database:DATABASE,principal:PRINCIPAL,migrationPrincipal:MIGRATOR,schemaVersion:4,markerDigest:createHash('sha256').update('grs:pilot:preflight:v4:'+env.GRS_PILOT_MARKER).digest('hex'),state:'planned',
+ const manifest={database:DATABASE,principal:PRINCIPAL,migrationPrincipal:MIGRATOR,schemaVersion:5,markerDigest:createHash('sha256').update('grs:pilot:preflight:v5:'+env.GRS_PILOT_MARKER).digest('hex'),state:'planned',
  collections:Object.fromEntries(Object.entries(CATALOG).map(([n,indexes])=>[n,{indexes:structuredClone(indexes),validatorMode:'strict-error'}])),
  permissions:Object.fromEntries(Object.keys(CATALOG).map(n=>[n,runtimeActions(n)]))};
  return {env,manifest};
@@ -26,7 +26,7 @@ test('reject mixed modes, unrelated credentials, origin, host, options, privileg
  {GRS_PILOT_APP_URI:env.GRS_PILOT_APP_URI.replace(PRINCIPAL,MIGRATOR)},{GRS_PILOT_APP_URI:env.GRS_PILOT_APP_URI.replace(DATABASE,'grs_staging')},{GRS_PILOT_APP_URI:env.GRS_PILOT_APP_URI+'&tls=false'},{GRS_PILOT_APP_URI:env.GRS_PILOT_APP_URI+'&w=majority'},{GRS_PILOT_APP_URI:env.GRS_PILOT_APP_URI.replace('&w=majority','')}];
  for(const changes of failures){const r=preflight({...env,...changes},manifest);assert.equal(r.configuration,'FAIL');assert.equal(r.releaseApproved,false);}
  const changes=[
- m=>m.markerDigest=hex(),m=>m.schemaVersion=3,m=>m.state='ready',m=>m.collections.pilot_accounts.indexes[0].unique=false,m=>m.collections.pilot_sessions.indexes[2].expireAfterSeconds=1,
+ m=>m.markerDigest=hex(),m=>m.schemaVersion=4,m=>m.state='ready',m=>m.collections.pilot_accounts.indexes[0].unique=false,m=>m.collections.pilot_sessions.indexes[2].expireAfterSeconds=1,
  m=>m.collections.pilot_memberships.indexes[0].key={identityId:1,institutionId:1},m=>m.collections.pilot_invites.indexes[0].partialFilterExpression={open:false},
  m=>m.collections.pilot_enrollments.indexes[0].sparse=true,m=>m.collections.pilot_pending.validatorMode='moderate',m=>m.collections.pilot_unknown={indexes:[],validatorMode:'strict-error'},
  m=>m.permissions.pilot_migration_marker.push('update'),m=>m.permissions.pilot_audit.push('remove'),m=>m.permissions.pilot_credentials.push('createIndex'),m=>delete m.permissions.pilot_passkeys];

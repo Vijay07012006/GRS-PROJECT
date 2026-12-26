@@ -1,0 +1,45 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {randomBytes,generateKeyPairSync,sign}=require('node:crypto');
+const {eligibilityPayload,eligibilityVerifier,createMembershipCapture,createPilotMemberships}=require('../identity/production-memberships');
+const {createCanonicalPilotAuth}=require('../identity/production-auth-core');
+const {validatorFor}=require('../identity/production-identity-schema');
+const {CATALOG}=require('../config/production-preflight');
+const id=()=>randomBytes(12).toString('hex');
+test('eligibility is independently signed, purpose-bound and matches stable pending identity, exact revision and expiry',()=>{
+ const keys=generateKeyPairSync('ed25519'),wrong=generateKeyPairSync('ed25519'),now=Date.now(),row={_id:id(),institutionId:id(),departmentId:id(),identityId:id(),email:'test-eligibility@example.invalid',emailRevision:1,sessionVersion:2,revision:3,emailVerifiedAt:new Date(now-1000)};
+ const base={pendingId:row._id,institutionId:row.institutionId,departmentId:row.departmentId,identityId:row.identityId,email:row.email,emailRevision:1,sessionVersion:2,expectedRevision:3,decision:'approve',reason:'enrollment_verified',issuedAt:now,expiresAt:now+86400000};
+ const receipt=(p,k=keys)=>({payload:p,signature:sign(null,eligibilityPayload(p),k.privateKey).toString('base64url')});
+ const verify=eligibilityVerifier(keys.publicKey),ok=receipt(base);
+ assert.match(verify(ok,row,now),/^[a-f0-9]{64}$/);
+ for(const change of [{institutionId:id()},{departmentId:id()},{identityId:id()},{pendingId:id()},{emailRevision:3},{sessionVersion:4},{expectedRevision:5},{email:'other@example.invalid'}])assert.equal(verify(receipt({...base,...change}),row,now),null);
+ assert.equal(verify(receipt(base,wrong),row,now),null);
+ assert.equal(verify(ok,row,base.expiresAt),null);assert.equal(verify(ok,row,now-1),null);
+ assert.equal(verify({...ok,extra:'no'},row,now),null);
+ assert.equal(verify(ok,{...row,revision:4},now),null);
+ assert.equal(verify(ok,{...row,revision:4},now,3),verify(ok,row,now));
+ assert.throws(()=>eligibilityPayload({...base,decision:'approve',reason:'ineligible'}),/refused/);
+ assert.throws(()=>eligibilityPayload({...base,email:'real@example.org'}),/refused/);
+});
+test('explicit disposable delivery refuses non-reserved addresses/purpose and unknown outcomes; no default auth capability',async()=>{
+ const payload={email:'mailbox@example.invalid',purpose:'student-email-verification',otp:String(17).padStart(6,'0'),expiresAt:Date.now()+1000};
+ let calls=0;const transport=createMembershipCapture(async()=>{calls++;return true;});
+ assert.deepEqual(await transport.send({...payload,email:'real@example.org'}),{status:'rejected'});
+ assert.deepEqual(await transport.send({...payload,purpose:'owner'}),{status:'rejected'});
+ assert.equal(calls,0);assert.deepEqual(await transport.send(payload),{status:'accepted'});assert.equal(calls,1);
+ assert.deepEqual(await createMembershipCapture(()=>{throw Error('failed');}).send(payload),{status:'unknown'});
+ assert.throws(()=>createPilotMemberships({material:randomBytes(32),delivery:{send:async()=>({status:'accepted'})}}),/refused/);
+ const keys=generateKeyPairSync('ed25519'),other=generateKeyPairSync('ed25519');
+ const config={sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:keys.publicKey,mailboxPublicKey:other.publicKey};
+ await assert.rejects(createCanonicalPilotAuth({...config,membershipProofKey:randomBytes(32)}),/AUTH_UNAVAILABLE/);
+ await assert.rejects(createCanonicalPilotAuth({...config,membershipProofKey:config.sessionKey,membershipDelivery:transport,eligibilityPublicKey:generateKeyPairSync('ed25519').publicKey}),/AUTH_UNAVAILABLE/);
+ await assert.rejects(createCanonicalPilotAuth({...config,membershipProofKey:randomBytes(32),membershipDelivery:transport,eligibilityPublicKey:keys.publicKey}),/AUTH_UNAVAILABLE/);
+});
+test('v5 schema requires identity binding and eligibility digest plus authority revisions',()=>{
+ const validator=validatorFor('pilot_pending'),schema=validator.$jsonSchema;
+ for(const k of ['identityId','emailRevision','sessionVersion'])assert(schema.required.includes(k));
+ for(const k of ['eligibilityProofDigest','authorityGrantRevision','reviewerMembershipRevision'])assert(schema.properties.review.required.includes(k));
+ assert(CATALOG.pilot_pending.some(i=>i.unique&&JSON.stringify(i.key)===JSON.stringify({institutionId:1,identityId:1})));
+ assert.equal(validator.$or.length,6);assert.equal(validatorFor('pilot_invites').$or.length,4);
+ assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[5]);
+});

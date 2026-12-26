@@ -17,6 +17,20 @@ const equal=(a,b)=>tokenOK(a)&&tokenOK(b)&&timingSafeEqual(Buffer.from(a),Buffer
 const loopback=v=>v==='127.0.0.1'||v==='::ffff:127.0.0.1';
 function safeOrigin(origin){return typeof origin==='string'&&/^http:\/\/127\.0\.0\.1:[0-9]{4,5}$/.test(origin)&&Number(origin.split(':').at(-1))>=1024&&Number(origin.split(':').at(-1))<=65535;}
 function boundedLimit(n){return Number.isSafeInteger(n)&&n>=1&&n<=150;}
+// The optional compiled React entry remains inside this disposable fixture.
+// Only in-memory, explicitly named build bytes can be served; no filesystem path
+// is taken from a URL or request, and the normal fixture CSP/Host guard applies.
+function checkedReactAssets(input){
+ if(input===undefined)return null;
+ if(!exact(input,['html','assets'])||typeof input.html!=='string'||input.html.length<1||input.html.length>100000||!(input.assets instanceof Map)||input.assets.size<1||input.assets.size>24)throw Error('React fixture assets invalid');
+ const assets=new Map();
+ for(const [name,bytes] of input.assets){
+  if(typeof name!=='string'||!/^[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/.test(name)||!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>5*1024*1024)throw Error('React fixture asset invalid');
+  assets.set(name,Buffer.from(bytes));
+ }
+ return {html:input.html,assets};
+}
+
 const readCookie=header=>{
  if(typeof header!=='string')return null;
  const values=header.split(';').map(v=>v.trim()).filter(v=>v.startsWith(COOKIE+'=')).map(v=>v.slice(COOKIE.length+1));
@@ -28,7 +42,7 @@ const allowed=new Map([['INVALID_INPUT',400],['AUTH_PROOF_FAILED',403],['FORBIDD
 const unique=async(model,key,partial=null)=>(await model.collection.indexes()).some(i=>i.unique===true&&!i.sparse&&JSON.stringify(i.key)===JSON.stringify(key)&&JSON.stringify(i.partialFilterExpression??null)===JSON.stringify(partial));
 // Explicit test factory, excluded from release container by .dockerignore. Never
 // imports/mounts server/index or changes its production/staging entrypoints.
-async function createCanonicalStaffFixtureApp({marker,origin,emailKey,mfaMaterial,mockTransport,clock=Date.now,loginLimit=12,sourceLimit=100,sessionLimit=32}={}){
+async function createCanonicalStaffFixtureApp({marker,origin,emailKey,mfaMaterial,mockTransport,clock=Date.now,loginLimit=12,sourceLimit=100,sessionLimit=32,reactAssets}={}){
  if(!safeOrigin(origin)||typeof clock!=='function'||![loginLimit,sourceLimit,sessionLimit].every(boundedLimit))throw Error('Loopback fixture configuration unavailable');
  const disposableReady=createDisposableIdentityGuard(marker,'Canonical identity'),scoped=createRepository();
  async function ready(){await disposableReady();if(!await unique(Account,{canonicalEmail:1})||!await unique(Credential,{identityId:1}))throw Error('Fixture session indexes unavailable');}
@@ -37,6 +51,7 @@ async function createCanonicalStaffFixtureApp({marker,origin,emailKey,mfaMateria
  const invites=createCanonicalStaffInviteService(createCanonicalStaffInviteRepository({marker,emailKey,mfaMaterial,clock}),{mockTransport});
  const identities=createCanonicalIdentityFixtureRepository({marker,clock});
  const sessions=new Map(),host=new URL(origin).host,app=express();
+ const reactEntry=checkedReactAssets(reactAssets);
  const cookie={httpOnly:true,sameSite:'strict',path:'/',secure:false}; // Exact HTTP loopback only; production needs Secure and reviewed session storage.
  const err=(res,status,code)=>res.status(status).json({error:code});
  const end=(res,key)=>{if(key)sessions.delete(key);res.clearCookie(COOKIE,cookie);};
@@ -48,6 +63,15 @@ async function createCanonicalStaffFixtureApp({marker,origin,emailKey,mfaMateria
   if(!loopback(req.socket.remoteAddress)||req.get('host')!==host)return err(res,403,'FORBIDDEN');next();
  });
  app.get('/',(_q,res)=>res.type('html').send(ui.html));app.get('/fixture.js',(_q,res)=>res.type('application/javascript').send(ui.js));app.get('/fixture.css',(_q,res)=>res.type('text/css').send(ui.css));
+ if(reactEntry){
+  app.get('/canon-react/',(_q,res)=>res.type('html').send(reactEntry.html));
+  app.get('/canon-react/assets/:asset',(req,res)=>{
+   const bytes=reactEntry.assets.get(req.params.asset);
+   if(!bytes)return err(res,404,'NOT_FOUND');
+   return res.type(req.params.asset.endsWith('.css')?'text/css':'application/javascript').send(bytes);
+  });
+ }
+
  const limiter=limit=>rateLimit({windowMs:60000,limit,standardHeaders:'draft-8',legacyHeaders:false,handler:(_q,res)=>err(res,429,'RATE_LIMITED')});
  app.use('/api/fixture',limiter(sourceLimit),(req,res,next)=>{
   const from=req.get('origin'),fetchSite=req.get('sec-fetch-site');

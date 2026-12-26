@@ -1,6 +1,6 @@
 # Canonical owner mailbox proof and private onboarding UI
 
-**Status: real HTTP + durable database rehearsal, no real provider send or public registration.** Canonical migration v4 is fresh-only; v1/v2/v3 namespaces and existing legacy/staging databases are refused. The extra mailbox-proof collection is bound to the private setup ceremony and exact institution/recipient. Its closed strict validator tracks prepared/awaiting/failed/locked/verified/consumed states, attempts, expiration and HMAC digest; one unique proof per ceremony, unique challenge ID and TTL.
+**Status: real HTTP + durable database rehearsal, no real provider send or public registration.** Canonical migration v5 is fresh-only; v1/v2/v3/v4 namespaces and existing legacy/staging databases are refused. The extra mailbox-proof collection is bound to the private setup ceremony and exact institution/recipient. Its closed strict validator tracks prepared/awaiting/failed/locked/verified/consumed states, attempts, expiration and HMAC digest; one unique proof per ceremony, unique challenge ID and TTL.
 
 ## Mailbox possession flow
 

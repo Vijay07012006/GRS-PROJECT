@@ -1,6 +1,6 @@
 # Production pilot delivery and authenticated principal gates
 
-**Status: executable sandbox transport/configuration contract and read-only privilege verifier; no live delivery or production connection enabled.** The current canonical v4 schema, actual HTTP/browser owner, mailbox and passkey flows are synthetic-only. The existing production reservation guard refuses all pilot environment variables, dedicated DB/credentials and private origin before any legacy route/database startup. A validated mock, sandbox HTTP 201 or observed role-plan result cannot change that.
+**Status: executable sandbox transport/configuration contract and read-only privilege verifier; no live delivery or production connection enabled.** The current canonical v5 schema, actual HTTP/browser owner, mailbox and passkey flows are synthetic-only. The existing production reservation guard refuses all pilot environment variables, dedicated DB/credentials and private origin before any legacy route/database startup. A validated mock, sandbox HTTP 201 or observed role-plan result cannot change that.
 
 ## Provider implementation and boundary
 

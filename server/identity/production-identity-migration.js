@@ -2,9 +2,9 @@
 const {createHash}=require('node:crypto');
 const {CATALOG}=require('../config/production-preflight');
 const {validatorFor,schemaDigest,roleContract,ROLE_NAMES,equivalent}=require('./production-identity-schema');
-const OWNER='grs_test_owner',MARKER='pilot_migration_marker',MARKER_ID='canonical-pilot-v4';
+const OWNER='grs_test_owner',MARKER='pilot_migration_marker',MARKER_ID='canonical-pilot-v5';
 const refused=()=>{throw Error('Pilot disposable migration refused');};
-function markerDigest(marker){return createHash('sha256').update('grs:pilot:disposable-migration:v4:'+marker).digest('hex');}
+function markerDigest(marker){return createHash('sha256').update('grs:pilot:disposable-migration:v5:'+marker).digest('hex');}
 async function target(connection,marker){
  if(typeof marker!=='string'||!/^[a-f0-9]{32}$/.test(marker)||connection?.readyState!==1||connection.host!=='127.0.0.1'||connection.port!==27029||!/^grs_test_[a-f0-9]{24}$/.test(connection.name))refused();
  const opts=connection.getClient()?.options;
@@ -15,7 +15,7 @@ async function target(connection,marker){
  if(await own.countDocuments({},{limit:2})!==1||await own.countDocuments({marker},{limit:2})!==1)refused();
  return connection.db;
 }
-const markerMatches=(row,owner,state)=>row?._id===MARKER_ID&&row.schemaVersion===4&&row.schemaDigest===schemaDigest()&&row.ownershipDigest===markerDigest(owner)&&row.replicaSet==='grsrs'&&row.syntheticOnly===true&&row.state===state&&row.createdAt instanceof Date&&(state==='ready'?row.readyAt instanceof Date:row.readyAt===null);
+const markerMatches=(row,owner,state)=>row?._id===MARKER_ID&&row.schemaVersion===5&&row.schemaDigest===schemaDigest()&&row.ownershipDigest===markerDigest(owner)&&row.replicaSet==='grsrs'&&row.syntheticOnly===true&&row.state===state&&row.createdAt instanceof Date&&(state==='ready'?row.readyAt instanceof Date:row.readyAt===null);
 function matchIndex(actual,expected){
  if(!actual||JSON.stringify(actual.key)!==JSON.stringify(expected.key)||Boolean(actual.unique)!==expected.unique)return false;
  const allowed=new Set(['v','key','name','unique',...Object.keys(expected).filter(k=>!['key','unique'].includes(k))]);
@@ -61,7 +61,7 @@ async function migrate(connection,marker){
  // Exclusive DDL reservation: create marker first. Concurrent creation or
  // partial migration refuses; never drop/recover automatically.
  await db.createCollection(MARKER,{validator:validatorFor(MARKER),validationLevel:'strict',validationAction:'error'});
- await db.collection(MARKER).insertOne({_id:MARKER_ID,schemaVersion:4,schemaDigest:schemaDigest(),ownershipDigest:markerDigest(marker),replicaSet:'grsrs',state:'initializing',syntheticOnly:true,createdAt:new Date(),readyAt:null});
+ await db.collection(MARKER).insertOne({_id:MARKER_ID,schemaVersion:5,schemaDigest:schemaDigest(),ownershipDigest:markerDigest(marker),replicaSet:'grsrs',state:'initializing',syntheticOnly:true,createdAt:new Date(),readyAt:null});
  for(const [name,indexes] of Object.entries(CATALOG)){
   if(name===MARKER)continue;
   await db.createCollection(name,{validator:validatorFor(name),validationLevel:'strict',validationAction:'error'});

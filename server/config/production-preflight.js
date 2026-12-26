@@ -5,7 +5,7 @@ const {readPilotEmailConfig,ENV_NAMES}=require('./production-email-config');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const idx=(key,unique=false,extra={})=>({key,unique,...extra});
-// Planned canonical v4 namespace; deliberately not the Mongoose fixture
+// Planned canonical v5 namespace; deliberately not the Mongoose fixture
 // collection names. Every collection must have explicit schema and indexes
 // provisioned by a separate migration principal before an adapter is written.
 const CATALOG=Object.freeze({
@@ -19,7 +19,7 @@ const CATALOG=Object.freeze({
  pilot_owner_authorities:[idx({institutionId:1,identityId:1},true)],
  pilot_memberships:[idx({institutionId:1,identityId:1},true),idx({sourceInvitationId:1},true),idx({identityId:1,active:1,institutionId:1}),idx({institutionId:1,role:1,active:1,identityId:1})],
  pilot_enrollments:[idx({institutionId:1,identityId:1},true),idx({sourcePendingId:1},true),idx({identityId:1,active:1,institutionId:1}),idx({institutionId:1,departmentId:1,active:1})],
- pilot_pending:[idx({institutionId:1,email:1},true),idx({institutionId:1,state:1,_id:1})],
+ pilot_pending:[idx({institutionId:1,email:1},true),idx({institutionId:1,identityId:1},true),idx({institutionId:1,state:1,_id:1})],
  pilot_invites:[idx({institutionId:1,targetEmail:1},true,{partialFilterExpression:{open:true}}),idx({institutionId:1,_id:1}),idx({targetIdentityId:1,open:1})],
  pilot_email_changes:[idx({identityId:1},true,{partialFilterExpression:{open:true}}),idx({identityId:1,_id:1})],
  pilot_sessions:[idx({tokenDigest:1},true),idx({identityId:1,sessionVersion:1}),idx({expiresAt:1},false,{expireAfterSeconds:0})],
@@ -45,7 +45,7 @@ function configCheck(env){
  if(!seen.has('retryWrites')||!seen.has('w'))return null;
  let email;try{email=readPilotEmailConfig(env);}catch{return null;}
  // No actual config value enters output or report.
- return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v4:'+env.GRS_PILOT_MARKER).digest('hex')};
+ return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v5:'+env.GRS_PILOT_MARKER).digest('hex')};
 }
 function indexEqual(a,b){
  // Field ordering matters for Mongo compound keys. No sparse, collation,
@@ -63,7 +63,7 @@ function runtimeActions(name){
 function sameSet(a,b){return Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(x=>a.includes(x));}
 function catalogCheck(manifest,config){
  if(!config||!exact(manifest,['database','principal','migrationPrincipal','schemaVersion','markerDigest','state','collections','permissions'])||
- manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==4||
+ manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==5||
  manifest.markerDigest!==config.markerDigest||manifest.state!=='planned'||!exact(manifest.collections,Object.keys(CATALOG))||!exact(manifest.permissions,Object.keys(CATALOG)))return false;
  return Object.entries(CATALOG).every(([name,indexes])=>{
   const c=manifest.collections[name];return exact(c,['indexes','validatorMode'])&&c.validatorMode==='strict-error'&&Array.isArray(c.indexes)&&c.indexes.length===indexes.length&&

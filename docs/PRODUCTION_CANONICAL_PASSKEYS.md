@@ -1,6 +1,6 @@
 # Canonical passkey integration (private disposable rehearsal)
 
-Canonical schema **v4** is fresh-only: no in-place v1/v2/v3 migration, no live credential or real-school account. The new challenge collection has unique HMAC challenge digest, account/purpose query index and expiry TTL. Passkeys hold only public WebAuthn key, exact RP, stable canonical owner ID, device type, backup state, counter, active/revoked metadata and revision; private keys stay in authenticator. Session auth method distinguishes password+TOTP from passkey UV. Exact strict schema/index/role definitions remain observed through migration and runtime guards.
+Canonical schema **v5** is fresh-only: no in-place v1/v2/v3/v4 migration, no live credential or real-school account. The new challenge collection has unique HMAC challenge digest, account/purpose query index and expiry TTL. Passkeys hold only public WebAuthn key, exact RP, stable canonical owner ID, device type, backup state, counter, active/revoked metadata and revision; private keys stay in authenticator. Session auth method distinguishes password+TOTP from passkey UV. Exact strict schema/index/role definitions remain observed through migration and runtime guards.
 
 ## Flows
 
