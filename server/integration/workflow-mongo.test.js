@@ -60,6 +60,12 @@ test('isolated real replica-set workflow, scope, revision and revocation',async(
   assert.equal((await apiLimiter.increment(source)).totalHits,1);assert.equal(await RateLimitBucket.countDocuments(),2);
   const buckets=await RateLimitBucket.find().lean();assert(buckets.every(b=>/^[a-f0-9]{64}$/.test(b.keyHash)&&!JSON.stringify(b).includes(source)&&!JSON.stringify(b).includes(rateSecret)));
   await assertRateLimitIndexes();
+  const {createDailyProbeReservation}=require('../notifications/hosted-email-probe');
+  const probeA=createDailyProbeReservation({signingSecret:rateSecret,clock:()=>fixedRateTime});
+  const probeB=createDailyProbeReservation({signingSecret:rateSecret,clock:()=>fixedRateTime});
+  const probeRace=await Promise.all(Array.from({length:12},(_,i)=>(i%2?probeA:probeB)()));
+  assert.equal(probeRace.filter(Boolean).length,3,'Three shared daily sandbox attempts across processes');
+  assert.equal(await RateLimitBucket.countDocuments(),3);
   // Actual independent HTTP middleware shares budget and returns 429 rather
   // than fallback. Fixed injected clock avoids wall-clock boundary flakiness.
   const express=require('express'),{rateLimit}=require('express-rate-limit');
