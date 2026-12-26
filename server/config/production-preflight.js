@@ -5,13 +5,14 @@ const {readPilotEmailConfig,ENV_NAMES}=require('./production-email-config');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const idx=(key,unique=false,extra={})=>({key,unique,...extra});
-// Planned canonical v5 namespace; deliberately not the Mongoose fixture
+// Planned canonical v6 namespace; deliberately not the Mongoose fixture
 // collection names. Every collection must have explicit schema and indexes
 // provisioned by a separate migration principal before an adapter is written.
 const CATALOG=Object.freeze({
  pilot_accounts:[idx({canonicalEmail:1},true)],
  pilot_owner_ceremonies:[idx({handleDigest:1},true),idx({ceremonyId:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_owner_mailbox_proofs:[idx({ceremonyRecordId:1},true),idx({challengeId:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
+ pilot_account_provisioning:[idx({approvalId:1},true),idx({handleDigest:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_credentials:[idx({identityId:1},true)],
  pilot_passkeys:[idx({credentialId:1},true),idx({identityId:1})],
  pilot_passkey_challenges:[idx({challengeDigest:1},true),idx({identityId:1,purpose:1,consumedAt:1}),idx({expiresAt:1},false,{expireAfterSeconds:0})],
@@ -45,7 +46,7 @@ function configCheck(env){
  if(!seen.has('retryWrites')||!seen.has('w'))return null;
  let email;try{email=readPilotEmailConfig(env);}catch{return null;}
  // No actual config value enters output or report.
- return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v5:'+env.GRS_PILOT_MARKER).digest('hex')};
+ return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v6:'+env.GRS_PILOT_MARKER).digest('hex')};
 }
 function indexEqual(a,b){
  // Field ordering matters for Mongo compound keys. No sparse, collation,
@@ -63,7 +64,7 @@ function runtimeActions(name){
 function sameSet(a,b){return Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(x=>a.includes(x));}
 function catalogCheck(manifest,config){
  if(!config||!exact(manifest,['database','principal','migrationPrincipal','schemaVersion','markerDigest','state','collections','permissions'])||
- manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==5||
+ manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==6||
  manifest.markerDigest!==config.markerDigest||manifest.state!=='planned'||!exact(manifest.collections,Object.keys(CATALOG))||!exact(manifest.permissions,Object.keys(CATALOG)))return false;
  return Object.entries(CATALOG).every(([name,indexes])=>{
   const c=manifest.collections[name];return exact(c,['indexes','validatorMode'])&&c.validatorMode==='strict-error'&&Array.isArray(c.indexes)&&c.indexes.length===indexes.length&&

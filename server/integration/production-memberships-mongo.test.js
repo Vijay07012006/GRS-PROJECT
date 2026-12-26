@@ -43,6 +43,10 @@ test('owned migrated canonical membership services: staff proof/replay/role and 
   await assert.rejects(core.memberships.issue(ownS.bearer,staffS.csrf,{...invitationBody,...fresh(own)}),deny);
   assert.equal(capture.length,0);assert.equal(await db.collection('pilot_invites').countDocuments(),0);
   const issued=await call('issue',ownS,own,invitationBody),inbox=capture.at(-1);assert.equal(issued.state,'awaiting_code');assert.equal(inbox.email,staff.email);
+  assert.deepEqual(await core.memberships.inviteStatus(staffS.bearer,{institutionId:org,invitationId:issued.invitationId}),issued);
+  assert.deepEqual(await other.memberships.inviteStatus(ownS.bearer,{institutionId:org,invitationId:issued.invitationId}),issued);
+  await assert.rejects(core.memberships.inviteStatus(outsideS.bearer,{institutionId:org,invitationId:issued.invitationId}),deny);
+  await assert.rejects(core.memberships.inviteStatus(staffS.bearer,{institutionId:foreign,invitationId:issued.invitationId}),deny);
   const invId=new mongoose.Types.ObjectId(issued.invitationId),verifyBody={institutionId:org,invitationId:issued.invitationId,code:inbox.otp};
   const targetRow=await db.collection('pilot_invites').findOne({_id:invId});assert.notEqual(targetRow.challenge.digest,inbox.otp);
   await assert.rejects(call('verifyInvite',outsideS,outsider,verifyBody),deny);
@@ -79,6 +83,11 @@ test('owned migrated canonical membership services: staff proof/replay/role and 
   await assert.rejects(call('beginStudent',studentS,student,{institutionId:org,departmentId:dept}),deny);
   assert.equal(await db.collection('pilot_pending').countDocuments(),1);
   const studentBody={institutionId:org,departmentId:dept,pendingId:started.pendingId};
+  assert.deepEqual(await core.memberships.pendingStatus(studentS.bearer,studentBody),started);
+  assert.deepEqual(await other.memberships.pendingStatus(ownS.bearer,studentBody),started);
+  await assert.rejects(core.memberships.pendingStatus(outsideS.bearer,studentBody),deny);
+  await assert.rejects(core.memberships.pendingStatus(ownS.bearer,{...studentBody,institutionId:foreign}),deny);
+  await assert.rejects(core.memberships.pendingStatus(studentS.bearer,{...studentBody,departmentId:String(oid())}),deny);
   await assert.rejects(call('verifyStudent',outsideS,outsider,{...studentBody,code:studentInbox.otp}),deny);
   const reviewedReady=await call('verifyStudent',studentS,student,{...studentBody,code:studentInbox.otp},other);
   assert.equal(reviewedReady.state,'email_verified');await assert.rejects(core.memberships.roleContext(studentS.bearer,{institutionId:org,kind:'student'}),deny);

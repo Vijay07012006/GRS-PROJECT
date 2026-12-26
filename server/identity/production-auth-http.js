@@ -2,7 +2,7 @@
 const express=require('express'),helmet=require('helmet'),{rateLimit}=require('express-rate-limit');
 const {timingSafeEqual}=require('node:crypto');
 const {exact}=require('./policy');
-const COOKIE=Object.freeze({session:'__Host-grs_pilot_session',csrf:'__Host-grs_pilot_csrf',ceremony:'__Host-grs_pilot_ceremony',ceremonyCsrf:'__Host-grs_pilot_ceremony_csrf'});
+const COOKIE=Object.freeze({session:'__Host-grs_pilot_session',csrf:'__Host-grs_pilot_csrf',ceremony:'__Host-grs_pilot_ceremony',ceremonyCsrf:'__Host-grs_pilot_ceremony_csrf',account:'__Host-grs_pilot_account',accountCsrf:'__Host-grs_pilot_account_csrf'});
 const cookieToken=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
 const denied=()=>Object.assign(new Error('REQUEST_REFUSED'),{code:'REQUEST_REFUSED'});
 function cookieValue(header,name){
@@ -101,6 +101,8 @@ function createCanonicalPilotHttp({core,origin}={}){
   app.post('/api/pilot/passkeys/login/verify',wrap(async(req,res)=>respondLogin(res,await p.loginVerify(req.body))));
   app.post('/api/pilot/passkeys/revoke',wrap(async(req,res)=>{await p.revoke(sessionToken(req),csrfToken(req),req.body);clearSession(res);res.json({status:'revoked'});}));
  }
+ if(core.memberships){app.use('/api/pilot/memberships',limit(80,15*60000));require('./canonical-membership-http').attachCanonicalMembershipHttp(app,{memberships:core.memberships,wrap,sessionToken,csrfToken,denied});}
+ if(core.accountProvisioning){app.use('/api/pilot/account',limit(30,15*60000));require('./canonical-account-http').attachCanonicalAccountHttp(app,{account:core.accountProvisioning,COOKIE,cookieValue,options,wrap,denied});}
  app.get('/api/pilot/session',wrap(async(req,res)=>{res.json(await core.currentSession(sessionToken(req)));}));
  app.get('/api/pilot/context/:institutionId',wrap(async(req,res)=>{res.json(await core.ownerContext(sessionToken(req),req.params.institutionId));}));
  app.post('/api/pilot/logout',wrap(async(req,res)=>{

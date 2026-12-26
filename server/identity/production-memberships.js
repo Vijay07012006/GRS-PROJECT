@@ -259,7 +259,22 @@ function createPilotMemberships({material,delivery,eligibilityPublicKey,collecti
    return {status:'revoked',institutionId:b.institutionId,relationId:b.relationId,revision:b.expectedRevision+1};
   });
  }
+ async function status(bearer,b,staff){
+  if(!exact(b,staff?['institutionId','invitationId']:['institutionId','departmentId','pendingId'])||!id(b.institutionId)||!id(staff?b.invitationId:b.pendingId)||!staff&&!id(b.departmentId))fail();
+  await ready();return txn(async s=>{
+   const now=time(),{a}=await session(s,bearer,undefined,now),org=toId(b.institutionId);
+   const r=await c(staff?'invites':'pending').findOne({_id:toId(staff?b.invitationId:b.pendingId),institutionId:org,...(staff?{}:{departmentId:toId(b.departmentId)})},{session:s});
+   if(!r)fail();
+   const recipient=staff?same(r.targetIdentityId,a._id)&&r.targetEmail===a.canonicalEmail&&(!r.verifiedIdentityId||same(r.verifiedIdentityId,a._id)&&r.verifiedEmailRevision===a.emailRevision&&r.verifiedSessionVersion===a.sessionVersion):currentPending(r,a);
+   if(!recipient){
+    const grant=await c('owner_grants').findOne({institutionId:org,identityId:a._id,active:true},{session:s});
+    const authority=await c('owner_authorities').findOne({institutionId:org,identityId:a._id,active:true,role:'InstitutionAdmin'},{session:s});
+    if(!grant||!authority||!dateOK(grant.verifiedAt,now)||!dateOK(authority.verifiedAt,now))fail();
+   }
+   return staff?publicInvite(r):pendingDTO(r);
+  });
+ }
  const safe=fn=>async(...args)=>{try{return await fn(...args);}catch(e){if(e?.code==='THROTTLED')throw e;fail();}};
- return Object.freeze({issue:safe(issue),verifyInvite:safe(verifyInvite),accept:safe(accept),revokeInvite:safe(revokeInvite),beginStudent:safe(beginStudent),verifyStudent:safe(verifyStudent),reviewStudent:safe(reviewStudent),activate:safe(activate),roleContext:safe(roleContext),revokeMembership:safe(revokeMembership),dispose:()=>key.fill(0)});
+ return Object.freeze({issue:safe(issue),verifyInvite:safe(verifyInvite),accept:safe(accept),revokeInvite:safe(revokeInvite),beginStudent:safe(beginStudent),verifyStudent:safe(verifyStudent),reviewStudent:safe(reviewStudent),activate:safe(activate),roleContext:safe(roleContext),pendingStatus:safe((bearer,body)=>status(bearer,body,false)),inviteStatus:safe((bearer,body)=>status(bearer,body,true)),revokeMembership:safe(revokeMembership),dispose:()=>key.fill(0)});
 }
 module.exports={createPilotMemberships,createMembershipCapture,isMembershipCapture,eligibilityPayload,eligibilityVerifier};

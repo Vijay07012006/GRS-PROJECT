@@ -9,6 +9,7 @@ const {observed,assertReadyTarget}=require('./production-identity-migration');
 const {createPilotPasskeys}=require('./production-passkeys');
 const {createOwnerMailboxIssuer}=require('./production-owner-mailbox');
 const {createPilotMemberships,isMembershipCapture}=require('./production-memberships');
+const {createAccountProvisioning,isProvisioningCapture}=require('./production-account-provisioning');
 const SESSION_TTL=8*60*60*1000,LOGIN_WINDOW=15*60*1000;
 const code=v=>typeof v==='string'&&/^\d{6}$/.test(v);
 const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
@@ -45,7 +46,7 @@ const ceremonyAad=p=>Buffer.from(JSON.stringify(['grs:pilot-owner-ceremony:v2',S
 const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 // Unmounted canonical schema service: synthetic identities only, actual durable
 // sessions and transactional owner bootstrap. No request-provided actor flags.
-async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,mailboxPrivateKey,mailboxProofKey,mailboxDelivery,passkeyOrigin,membershipProofKey,membershipDelivery,eligibilityPublicKey,clock=Date.now}={}){
+async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,mailboxPrivateKey,mailboxProofKey,mailboxDelivery,passkeyOrigin,membershipProofKey,membershipDelivery,eligibilityPublicKey,provisioningMaterial,provisioningDelivery,provisioningPublicKey,clock=Date.now}={}){
  if(![sessionKey,mfaKey,ceremonyKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,ceremonyKey,rateKey].map(k=>k.toString('hex'))).size!==4||typeof clock!=='function')deny();
  const mailboxEnabled=[mailboxPrivateKey,mailboxProofKey,mailboxDelivery].some(v=>v!==undefined);
  if(mailboxEnabled&&(!keyOK(mailboxProofKey)||[sessionKey,mfaKey,ceremonyKey,rateKey].some(k=>k.equals(mailboxProofKey))))deny();
@@ -54,6 +55,10 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
  [sessionKey,mfaKey,ceremonyKey,rateKey,...(mailboxEnabled?[mailboxProofKey]:[])].some(k=>k.equals(membershipProofKey))))deny();
  const verifyOwner=createOwnerProofVerifier({institutionPublicKey,mailboxPublicKey});
  if(membershipEnabled&&[institutionPublicKey,mailboxPublicKey].some(k=>k.export({type:'spki',format:'der'}).equals(eligibilityPublicKey.export({type:'spki',format:'der'}))))deny();
+ const provisioningEnabled=[provisioningMaterial,provisioningDelivery,provisioningPublicKey].some(v=>v!==undefined);
+ if(provisioningEnabled&&(!keyOK(provisioningMaterial)||!isProvisioningCapture(provisioningDelivery)||provisioningPublicKey?.type!=='public'||provisioningPublicKey.asymmetricKeyType!=='ed25519'||
+ [sessionKey,mfaKey,ceremonyKey,rateKey,...(mailboxEnabled?[mailboxProofKey]:[]),...(membershipEnabled?[membershipProofKey]:[])].some(k=>k.equals(provisioningMaterial))||
+ [institutionPublicKey,mailboxPublicKey,...(membershipEnabled?[eligibilityPublicKey]:[])].some(k=>k.export({type:'spki',format:'der'}).equals(provisioningPublicKey.export({type:'spki',format:'der'})))))deny();
  await observed(connection,marker);
  const db=connection.db,sessionMaterial=Buffer.from(sessionKey),mfaMaterial=Buffer.from(mfaKey),ceremonyMaterial=Buffer.from(ceremonyKey),rateMaterial=Buffer.from(rateKey);
  const ceremonySeedKey=createHmac('sha256',ceremonyMaterial).update('grs:pilot-owner-ceremony:seed-key:v2').digest();
@@ -221,7 +226,8 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
  const passkeys=passkeyOrigin===undefined?null:createPilotPasskeys({origin:passkeyOrigin,material:passkeyMaterial,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code});
  passkeyMaterial.fill(0);
  const memberships=membershipEnabled?createPilotMemberships({material:membershipProofKey,delivery:membershipDelivery,eligibilityPublicKey,collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,currentAccount,deny,oid,objectId:toId,password}):null;
- function dispose(){disposed=true;mailboxIssuer?.dispose();passkeys?.dispose();memberships?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
- return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,ownerMailbox,memberships,dispose});
+ const accountProvisioning=provisioningEnabled?createAccountProvisioning({material:provisioningMaterial,delivery:provisioningDelivery,publicKey:provisioningPublicKey,collection,ready,time,txn,limit,audit,oid,objectId:toId,encryptEnvelope,decryptEnvelope,encryptSecret:(seed,identityId)=>encryptSecret(seed,mfaMaterial,identityId),hashPassword:pw=>bcrypt.hash(pw,12),deny}):null;
+ function dispose(){accountProvisioning?.dispose();disposed=true;mailboxIssuer?.dispose();passkeys?.dispose();memberships?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
+ return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,ownerMailbox,memberships,accountProvisioning,dispose});
 }
 module.exports={createCanonicalPilotAuth,SESSION_TTL};

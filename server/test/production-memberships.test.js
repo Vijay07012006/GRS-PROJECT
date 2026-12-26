@@ -35,11 +35,11 @@ test('explicit disposable delivery refuses non-reserved addresses/purpose and un
  await assert.rejects(createCanonicalPilotAuth({...config,membershipProofKey:config.sessionKey,membershipDelivery:transport,eligibilityPublicKey:generateKeyPairSync('ed25519').publicKey}),/AUTH_UNAVAILABLE/);
  await assert.rejects(createCanonicalPilotAuth({...config,membershipProofKey:randomBytes(32),membershipDelivery:transport,eligibilityPublicKey:keys.publicKey}),/AUTH_UNAVAILABLE/);
 });
-test('v5 schema requires identity binding and eligibility digest plus authority revisions',()=>{
+test('v6 schema requires identity binding and eligibility digest plus authority revisions',()=>{
  const validator=validatorFor('pilot_pending'),schema=validator.$jsonSchema;
  for(const k of ['identityId','emailRevision','sessionVersion'])assert(schema.required.includes(k));
  for(const k of ['eligibilityProofDigest','authorityGrantRevision','reviewerMembershipRevision'])assert(schema.properties.review.required.includes(k));
  assert(CATALOG.pilot_pending.some(i=>i.unique&&JSON.stringify(i.key)===JSON.stringify({institutionId:1,identityId:1})));
  assert.equal(validator.$or.length,6);assert.equal(validatorFor('pilot_invites').$or.length,4);
- assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[5]);
+ assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[6]);
 });
