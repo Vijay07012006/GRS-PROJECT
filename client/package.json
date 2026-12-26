@@ -9,7 +9,8 @@
     "build:demo": "vite build --config vite.demo.config.js --mode grs-static-demo",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:preview": "vite build --config vite.preview.config.js"
   },
   "dependencies": {
     "axios": "^1.15.0",
