@@ -1,4 +1,5 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import {lazy,Suspense} from 'react';
 import './App.css';
 
 // COMPONENTS
@@ -15,18 +16,19 @@ import StaffRecovery from './workflow/StaffRecovery';
 
 // ADMIN PAGES
 import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminLogin from './pages/admin/AdminLogin';
+const AdminLogin=lazy(()=>import('./pages/admin/AdminLogin'));
 import AdLogout from './pages/admin/AdLogout';
 
 // STUDENT PAGES
 import StudentDashboard from './pages/student/StudentDashboard';
 import Register from './pages/student/Register';
-import Login from './pages/student/Login';
+const Login=lazy(()=>import('./pages/student/Login'));
 import Logout from './pages/student/Logout';
 
 function App() {
   return (
     <BrowserRouter>
+      <Suspense fallback={<main role="status" style={{padding:"2rem",textAlign:"center"}}>Loading secure workspace…</main>}>
       <Routes>
 
         {/* PUBLIC ROUTES */}
@@ -67,6 +69,7 @@ function App() {
         />
 
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

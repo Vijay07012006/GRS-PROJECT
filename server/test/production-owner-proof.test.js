@@ -1,0 +1,31 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {generateKeyPairSync,sign,randomBytes}=require('node:crypto');
+const {createOwnerProofVerifier,proofPayload,PROOF_TTL}=require('../identity/production-owner-proof');
+test('owner proof requires two independent signatures, purpose, identity, school, ceremony and freshness',()=>{
+ const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),now=Date.now(),expected={institutionId:randomBytes(12).toString('hex'),email:'fixture@example.invalid',ceremonyId:randomBytes(32).toString('base64url'),createdAt:now};
+ const receipt=(keys,purpose,delta={})=>{const payload={purpose,institutionId:expected.institutionId,email:expected.email,ceremonyId:expected.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL,...delta};return {payload,signature:sign(null,proofPayload(payload),keys.privateKey).toString('base64url')};};
+ const verifier=createOwnerProofVerifier({institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey});
+ const a=receipt(school,'institution-owner-approval'),b=receipt(mail,'mailbox-owner-possession');
+ assert(verifier(a,b,expected,now));
+ assert(!verifier(a,a,expected,now));
+ assert(!verifier(b,a,expected,now));
+ assert(!verifier(a,b,expected,now+PROOF_TTL));
+ assert(!verifier(a,b,{...expected,createdAt:now+1},now+1));
+ for(const change of [{institutionId:randomBytes(12).toString('hex')},{email:'other@example.invalid'},{ceremonyId:randomBytes(32).toString('base64url')}])assert(!verifier(receipt(school,'institution-owner-approval',change),b,expected,now));
+ assert(!verifier(a,receipt(school,'mailbox-owner-possession'),expected,now));
+ assert(!verifier(a,{...b,payload:{...b.payload,expiresAt:now+1}},expected,now));
+ assert.throws(()=>createOwnerProofVerifier({institutionPublicKey:school.publicKey,mailboxPublicKey:school.publicKey}),/Independent/);
+ assert.throws(()=>createOwnerProofVerifier({institutionPublicKey:school.privateKey,mailboxPublicKey:mail.publicKey}),/unavailable/);
+ assert.throws(()=>proofPayload({...a.payload,email:'real@example.org'}),/unavailable/);
+});
+test('canonical auth rejects invalid or reused key material and unverifiable targets before credential use',async()=>{
+ const {createCanonicalPilotAuth}=require('../identity/production-auth-core');
+ const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),a=randomBytes(32),b=randomBytes(32);
+ let touched=false;
+ const connection={readyState:1,name:'grs_production_pilot',host:'127.0.0.1',port:27029,getClient(){touched=true;throw Error('unexpected');}};
+ const input={connection,marker:randomBytes(16).toString('hex'),sessionKey:a,mfaKey:b,ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey};
+ await assert.rejects(createCanonicalPilotAuth({...input,rateKey:a}),/AUTH_UNAVAILABLE/);
+ await assert.rejects(createCanonicalPilotAuth(input),/refused/);
+ assert.equal(touched,false);
+});

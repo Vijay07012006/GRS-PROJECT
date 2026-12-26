@@ -19,3 +19,16 @@ test('report presentation verifies window, fixed states and redacted response',(
  assert.throws(()=>parseReport({...payload,total:2},'Auditor',7),/Invalid/);
  assert.throws(()=>parseReport(payload,'InstitutionAdmin',7),/unavailable/);
 });
+
+import {dashboardTitles,emptyQueueMessage,roleLabels} from '../src/workflow/presentation.js';
+test('authenticated role titles and queue empty messages are precise',()=>{
+ assert.deepEqual(Object.keys(dashboardTitles).sort(),Object.keys(roleLabels).sort());
+ assert.equal(dashboardTitles.Student,'Student workspace');
+ assert.match(emptyQueueMessage('Student'),/no grievances yet/);
+ assert.match(emptyQueueMessage('Triage'),/awaiting triage/);
+ assert.match(emptyQueueMessage('Resolver'),/assigned to you/);
+ assert.match(emptyQueueMessage('Supervisor'),/oversight/);
+ assert.match(emptyQueueMessage('Auditor'),/redacted records/);
+ assert.match(emptyQueueMessage('Student',true),/No matching cases/);
+ assert.match(emptyQueueMessage('Student',false,2),/No matching cases/);
+});

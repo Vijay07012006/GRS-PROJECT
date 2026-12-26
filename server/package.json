@@ -5,16 +5,23 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
+    "pilot:runtime": "node private-pilot-runtime.js",
+    "pilot:migrate:init": "node private-pilot-migrate.js init",
+    "pilot:migrate:inspect": "node private-pilot-migrate.js inspect",
+    "pilot:migrate:certify": "node private-pilot-migrate.js certify",
+    "preflight:identity": "node production-identity-preflight.js",
+    "rehearse:identity-migration": "node production-identity-migration-rehearsal.js --disposable-rehearsal",
     "test": "node --test test/*.test.js",
     "dev": "node --watch server.js",
-    "test:integration": "node --test integration/workflow-mongo.test.js",
-    "test:browser": "node integration/browser-smoke.js"
+    "test:integration": "node --test --test-concurrency=1 integration/workflow-mongo.test.js integration/pending-student-email-mongo.test.js integration/canonical-identity-mongo.test.js integration/canonical-staff-invite-mongo.test.js integration/canonical-student-activation-mongo.test.js integration/canonical-email-change-mongo.test.js integration/canonical-staff-http-mongo.test.js integration/production-identity-migration-mongo.test.js integration/production-auth-mongo.test.js integration/production-auth-http-mongo.test.js integration/production-provider-mongo.test.js integration/private-pilot-marker-mongo.test.js integration/production-memberships-mongo.test.js",
+    "test:browser": "node integration/browser-smoke.js && node integration/canonical-staff-browser.js && node --test integration/canon-react-transport.test.js && node integration/canon-react-browser.js && node integration/production-passkey-browser.js && node integration/production-owner-ui-browser.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.1",
@@ -23,6 +30,7 @@
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.3.3",
+    "qrcode-generator": "2.0.4",
     "morgan": "^1.10.1"
   },
   "devDependencies": {

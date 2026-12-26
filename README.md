@@ -2,7 +2,7 @@
 
 A full-stack case management system for educational institutions, built as a self-learning portfolio project by Vijay Kumar. GRS replaces scattered, informal complaint follow-up with accountable intake, ownership, resolution and review.
 
-**Portfolio demo:** Run the client and open `/demo` to explore a completely fictional, interactive six-role workspace. The authenticated workflow is an isolated engineering pilot, not a public production service.
+**Portfolio demo:** Run the client and open `/demo` to explore a completely fictional, interactive six-role workspace. The authenticated workflow runs in an access-gated synthetic staging environment, not a public production service.
 
 ## What it does
 
@@ -11,6 +11,7 @@ A full-stack case management system for educational institutions, built as a sel
 - Resolution officers investigate assigned cases and propose resolutions; supervisors independently review, reassign or escalate overdue cases.
 - Institution administrators have no default access to complaint text; auditors see redacted event evidence, not private narratives.
 - Server-controlled SLA targets, optimistic revision checks and atomic case/event updates support traceability.
+- Every verified role can manage its own account security and system/light/dark appearance. Authenticator enrollment supports a locally generated QR; passkey registration and removal require fresh password and authenticator proof.
 - Notification previews are explicitly marked **not sent**. There is no active email or messaging integration.
 
 ## Architecture
@@ -51,7 +52,7 @@ stateDiagram-v2
 | Client | React, Vite, React Router, Bootstrap, CSS |
 | API | Node.js 24, Express 5, REST |
 | Data | MongoDB replica set, Mongoose, scoped indexes and transactions |
-| Security | HttpOnly cookie sessions, bcrypt, JWT issuer/audience/version, Helmet, exact-Origin checks, named permissions |
+| Security | HttpOnly cookie sessions, bcrypt, TOTP, WebAuthn, JWT issuer/audience/version, Helmet, exact-Origin checks, named permissions |
 | Quality | Node test runner, ESLint, npm audit, Gitleaks |
 | Delivery | GitHub Actions verification, Docker multi-stage candidate, isolated Compose integration |
 
@@ -64,7 +65,7 @@ npm ci --prefix client
 npm run dev --prefix client
 ```
 
-Open `http://127.0.0.1:5173/demo`. For the authenticated local pilot, create a **fresh synthetic replica set** and follow [the isolated workflow documentation](docs/CASE_WORKFLOW.md) and [security guidance](docs/SECURITY.md). Copy `server/.env.example` to a private local `server/.env`; use the exact fixed loopback replica-set URI, a fresh marked synthetic database and a random high-entropy signing secret. Never put secrets in frontend variables or Git. The production runtime deliberately refuses pilot activation.
+Open `http://127.0.0.1:5173/demo`. For the authenticated local pilot, create a **fresh synthetic replica set** and follow [the isolated workflow documentation](docs/CASE_WORKFLOW.md) and [security guidance](docs/SECURITY.md). Copy `server/.env.example` to a private local `server/.env`; use the exact fixed loopback replica-set URI, a fresh marked synthetic database and a random high-entropy signing secret. Never put secrets in frontend variables or Git. The ordinary production runtime deliberately refuses pilot activation; the explicit [hosted staging mode](docs/HOSTED_STAGING.md) requires an isolated synthetic Atlas target and access gate.
 
 ## Verification
 
@@ -76,7 +77,7 @@ npm run lint --prefix client
 npm run build --prefix client
 ```
 
-At the reviewed candidate: **29 local tests passed**, lint/build passed, both locked dependency audits reported zero findings, and actual isolated MongoDB integration passed (including concurrent revision conflict, role/tenant denials, revocation, SLA and feedback). Security scans are point-in-time results, not a guarantee. The prior candidate also passed actual Chrome browser verification of all six fictional and authenticated roles, MongoDB-backed case lifecycle, reload, logout, feedback persistence, audit redaction and 390px layout. Two follow-up UI regressions were added for correct demo SLA and intake scope; rerun the browser against the final revision. Remote CI includes an isolated container smoke step; hosted HTTPS remains a release gate.
+GitHub Actions verifies the locked dependency trees, secret prevention, isolated MongoDB replica-set integration, backup/restore, browser behavior, and the release container. The public static demo is checked separately for protected API and network isolation. Browser acceptance covers all six permitted roles; account security testing uses disposable synthetic identities and a virtual authenticator. Review the exact commit's [CI runs](https://github.com/Vijay07012006/GRS-PROJECT/actions) for recorded results rather than relying on a historical test count. Security scans are point-in-time evidence, not a guarantee.
 
 ## Documentation
 
@@ -90,6 +91,8 @@ At the reviewed candidate: **29 local tests passed**, lint/build passed, both lo
 - [Managed student enrollment](docs/STUDENT_ENROLLMENT.md)
 - [Student password recovery](docs/STUDENT_RECOVERY.md)
 - [Student multifactor authentication](docs/STUDENT_MFA.md)
+- [Account preferences, credential management and passkeys](docs/ACCOUNT_SECURITY.md)
+- [Hosted synthetic staging](docs/HOSTED_STAGING.md)
 - [Identity and account-recovery release gates](docs/IDENTITY_RELEASE_GATES.md)
 - [Shared request limits and recovery runbook](docs/RELIABILITY.md)
 - [Separate fictional static release](docs/PUBLIC_DEMO_RELEASE.md)

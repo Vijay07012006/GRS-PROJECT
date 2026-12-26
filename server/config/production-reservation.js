@@ -1,0 +1,26 @@
+'use strict';
+// The canonical pilot has no runnable production adapter yet. Reserve a
+// separate target and refuse it from every existing runtime/legacy entrypoint.
+const DATABASE='grs_production_pilot',PRINCIPAL='grs_pilot_app',MIGRATOR='grs_pilot_migrator';
+function reservedUri(value){
+ if(typeof value!=='string')return false;
+ // Standard replica URIs can contain multiple hostnames (WHATWG URL rejects
+ // some forms); parse only exact authority/path boundaries, never log input.
+ const match=/^mongodb(?:\+srv)?:\/\/([^/?#]*)(\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?$/i.exec(value);
+ if(!match)return false;
+ try{
+  const app=decodeURIComponent((match[1].split('@').length>1?match[1].split('@')[0]:'').split(':')[0]).toLowerCase();
+  const db=decodeURIComponent((match[2]||'').slice(1)).toLowerCase();
+  const params=new URLSearchParams(match[3]||'');
+  return [PRINCIPAL,MIGRATOR].includes(app)||db===DATABASE||[...params].some(([k,v])=>k.toLowerCase()==='dbname'&&v.toLowerCase()===DATABASE);
+ }catch{return false;}
+}
+function reservedOrigin(value){
+ try{return /^grs-pilot(?:-[a-z0-9]+)*\.(?:onrender\.com|vercel\.app)$/.test(new URL(value).hostname);}catch{return false;}
+}
+function assertLegacyRuntimeNotPilot(env=process.env){
+ if((env.GRS_CANONICAL_PILOT_MODE!==undefined&&env.GRS_CANONICAL_PILOT_MODE!=='off')||
+   Object.keys(env).some(k=>k.startsWith('GRS_PILOT_'))||reservedUri(env.MONGO_URI)||reservedOrigin(env.FRONTEND_URL)||reservedOrigin(env.RENDER_EXTERNAL_URL))
+  throw Error('Canonical production pilot is not enabled');
+}
+module.exports={DATABASE,PRINCIPAL,MIGRATOR,reservedUri,reservedOrigin,assertLegacyRuntimeNotPilot};
