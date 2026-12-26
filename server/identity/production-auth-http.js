@@ -26,7 +26,7 @@ function csrfToken(req){
 }
 function originContract(origin){
  let u;try{u=new URL(origin);}catch{throw denied();}
- if(u.origin!==origin||u.protocol!=='http:'||u.hostname!=='127.0.0.1'||!u.port||+u.port<1024||+u.port>65535||u.username||u.password)throw denied();
+ if(u.origin!==origin||u.protocol!=='http:'||!['127.0.0.1','localhost'].includes(u.hostname)||!u.port||+u.port<1024||+u.port>65535||u.username||u.password)throw denied();
  return u;
 }
 function options(httpOnly){return {httpOnly,secure:true,sameSite:'strict',path:'/'};}
@@ -38,6 +38,7 @@ function clearSession(res){res.clearCookie(COOKIE.session,options(true));res.cle
 function createCanonicalPilotHttp({core,origin}={}){
  const target=originContract(origin);
  if(!core||['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].some(k=>typeof core[k]!=='function'))throw denied();
+ if(core.passkeys&&core.passkeyOrigin!==origin)throw denied();
  const app=express();app.disable('x-powered-by');app.set('trust proxy',false);
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'none'"],formAction:["'none'"]}},strictTransportSecurity:false}));
  app.use((req,res,next)=>{
@@ -52,9 +53,10 @@ function createCanonicalPilotHttp({core,origin}={}){
   try{for(const name of Object.values(COOKIE))cookieValue(req.get('cookie'),name);}catch{return res.status(403).json({error:'REQUEST_REFUSED'});}
   next();
  });
- app.use(express.json({limit:'8kb',strict:true}));
+ const standardBody=express.json({limit:'8kb',strict:true}),passkeyBody=express.json({limit:'64kb',strict:true});
+ app.use((req,res,next)=>(req.path.startsWith('/api/pilot/passkeys/')?passkeyBody:standardBody)(req,res,next));
  const limit=(max,windowMs)=>rateLimit({windowMs,limit:max,keyGenerator:()=> 'loopback-source',standardHeaders:'draft-8',legacyHeaders:false,passOnStoreError:false,message:{error:'THROTTLED'}});
- app.use('/api/pilot',limit(150,60000));app.use(['/api/pilot/owner/prepare','/api/pilot/owner/complete','/api/pilot/login','/api/pilot/revoke-all'],limit(50,15*60000));
+ app.use('/api/pilot',limit(150,60000));app.use('/api/pilot/passkeys',limit(50,15*60000));app.use(['/api/pilot/owner/prepare','/api/pilot/owner/complete','/api/pilot/login','/api/pilot/revoke-all'],limit(50,15*60000));
  const reject=(res,e)=>res.status(e?.code==='THROTTLED'?429:e?.code==='REQUEST_REFUSED'?403:401).json({error:e?.code==='THROTTLED'?'THROTTLED':e?.code==='REQUEST_REFUSED'?'REQUEST_REFUSED':'AUTH_UNAVAILABLE'});
  const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){reject(res,e);}};
  app.post('/api/pilot/owner/prepare',wrap(async(req,res)=>{
@@ -68,12 +70,21 @@ function createCanonicalPilotHttp({core,origin}={}){
   const r=await core.bootstrapOwner(handle,req.body);
   res.status(201).json({status:r.status,institutionId:r.institutionId});
  }));
- app.post('/api/pilot/login',wrap(async(req,res)=>{
-  const r=await core.login(req.body);
+ function respondLogin(res,r){
   res.cookie(COOKIE.session,r.bearer,{...options(true),maxAge:8*60*60000});
   res.cookie(COOKIE.csrf,r.csrf,{...options(false),maxAge:8*60*60000});
   res.json({status:'authenticated',expiresAt:r.expiresAt});
- }));
+ }
+ app.post('/api/pilot/login',wrap(async(req,res)=>respondLogin(res,await core.login(req.body))));
+ if(core.passkeys){
+  const p=core.passkeys;
+  app.get('/api/pilot/passkeys/list',wrap(async(req,res)=>res.json(await p.list(sessionToken(req)))));
+  app.post('/api/pilot/passkeys/register/options',wrap(async(req,res)=>res.json(await p.registerOptions(sessionToken(req),csrfToken(req),req.body))));
+  app.post('/api/pilot/passkeys/register/verify',wrap(async(req,res)=>res.json(await p.registerVerify(sessionToken(req),csrfToken(req),req.body))));
+  app.post('/api/pilot/passkeys/login/options',wrap(async(req,res)=>res.json(await p.loginOptions(req.body))));
+  app.post('/api/pilot/passkeys/login/verify',wrap(async(req,res)=>respondLogin(res,await p.loginVerify(req.body))));
+  app.post('/api/pilot/passkeys/revoke',wrap(async(req,res)=>{await p.revoke(sessionToken(req),csrfToken(req),req.body);clearSession(res);res.json({status:'revoked'});}));
+ }
  app.get('/api/pilot/session',wrap(async(req,res)=>{res.json(await core.currentSession(sessionToken(req)));}));
  app.get('/api/pilot/context/:institutionId',wrap(async(req,res)=>{res.json(await core.ownerContext(sessionToken(req),req.params.institutionId));}));
  app.post('/api/pilot/logout',wrap(async(req,res)=>{

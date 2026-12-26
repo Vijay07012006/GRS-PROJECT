@@ -6,6 +6,7 @@ const {exact,id,syntheticKey,strongPassword}=require('./policy');
 const {encodeBase32,matchedStep}=require('./mfa-crypto');
 const {createOwnerProofVerifier,PROOF_TTL}=require('./production-owner-proof');
 const {observed,assertReadyTarget}=require('./production-identity-migration');
+const {createPilotPasskeys}=require('./production-passkeys');
 const SESSION_TTL=8*60*60*1000,LOGIN_WINDOW=15*60*1000;
 const code=v=>typeof v==='string'&&/^\d{6}$/.test(v);
 const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
@@ -18,7 +19,7 @@ const deny=(c)=>{throw generic(c);};
 const keyOK=k=>Buffer.isBuffer(k)&&k.length===32;
 function digest(key,purpose,value){return createHmac('sha256',key).update('grs:pilot-auth:v1:'+purpose+':'+value).digest('hex');}
 const currentAccount=(a,now)=>!!a&&a.disabled===false&&syntheticKey(a.canonicalEmail)&&a.emailVerifiedAt instanceof Date&&a.emailVerifiedAt.valueOf()<=now&&Number.isSafeInteger(a.sessionVersion)&&a.sessionVersion>=0;
-const safeSession=(s,now)=>!!s&&s.revokedAt===null&&s.createdAt instanceof Date&&s.expiresAt instanceof Date&&s.mfaVerifiedAt instanceof Date&&s.createdAt.valueOf()<=now&&s.mfaVerifiedAt.valueOf()<=now&&s.expiresAt.valueOf()>now&&s.expiresAt-s.createdAt===SESSION_TTL;
+const safeSession=(s,now)=>!!s&&s.revokedAt===null&&['password_totp','passkey_uv'].includes(s.authMethod)&&s.createdAt instanceof Date&&s.expiresAt instanceof Date&&s.mfaVerifiedAt instanceof Date&&s.createdAt.valueOf()<=now&&s.mfaVerifiedAt.valueOf()<=now&&s.expiresAt.valueOf()>now&&s.expiresAt-s.createdAt===SESSION_TTL;
 // Canonical identity-specific encryption domain, separate from legacy staff/student MFA envelopes.
 const canonicalAad=identityId=>Buffer.from('grs:canonical-pilot-totp:v1:'+identityId,'utf8');
 function encryptEnvelope(secret,key,aad){
@@ -42,7 +43,7 @@ const ceremonyAad=p=>Buffer.from(JSON.stringify(['grs:pilot-owner-ceremony:v2',S
 const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 // Unmounted canonical schema service: synthetic identities only, actual durable
 // sessions and transactional owner bootstrap. No request-provided actor flags.
-async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,clock=Date.now}={}){
+async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,passkeyOrigin,clock=Date.now}={}){
  if(![sessionKey,mfaKey,ceremonyKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,ceremonyKey,rateKey].map(k=>k.toString('hex'))).size!==4||typeof clock!=='function')deny();
  const verifyOwner=createOwnerProofVerifier({institutionPublicKey,mailboxPublicKey});
  await observed(connection,marker);
@@ -135,17 +136,20 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
   if(changed.modifiedCount!==1)deny();
   return current;
  }
+ async function issueSession(s,a,now,authMethod){
+  const bearer=random(),csrf=random(),createdAt=new Date(now);
+  await collection('sessions').insertOne({_id:oid(),identityId:a._id,tokenDigest:digest(sessionMaterial,'session',bearer),csrfDigest:digest(sessionMaterial,'csrf',csrf),sessionVersion:a.sessionVersion,authMethod,mfaVerifiedAt:createdAt,createdAt,expiresAt:new Date(now+SESSION_TTL),revokedAt:null},{session:s});
+  await audit(s,'login','success',now,a._id,null,a._id);
+  return {bearer,csrf,expiresAt:new Date(now+SESSION_TTL)};
+ }
+ function assertMfa(a,c){
+  let seed;try{if(!c||c.active!==true||c.mfaKeyVersion!==1)deny();seed=decryptSecret(c.mfaCipher,mfaMaterial,String(a._id));}catch{deny();}finally{seed?.fill(0);}
+ }
  async function login(request){
   if(!exact(request,['email','password','authenticatorCode'])||!syntheticKey(request.email)||!password(request.password)||!code(request.authenticatorCode))deny();
   await ready();const now=time();await limit('login-global','global',60,now);await limit('login-email',request.email,8,now);
-  const proof=await credentials(request.email,request.password,request.authenticatorCode),bearer=random(),csrf=random();
-  return txn(async s=>{
-   const now=time(),a=await consumeCredential(s,proof,now),createdAt=new Date(now);
-   await collection('sessions').insertOne({_id:oid(),identityId:a._id,tokenDigest:digest(sessionMaterial,'session',bearer),csrfDigest:digest(sessionMaterial,'csrf',csrf),sessionVersion:a.sessionVersion,mfaVerifiedAt:createdAt,createdAt,expiresAt:new Date(now+SESSION_TTL),revokedAt:null},{session:s});
-   await audit(s,'login','success',now,a._id,null,a._id);
-   // Transport adapter must set bearer only in a secure opaque HttpOnly cookie.
-   return {bearer,csrf,expiresAt:new Date(now+SESSION_TTL)};
-  });
+  const proof=await credentials(request.email,request.password,request.authenticatorCode);
+  return txn(async s=>{const now=time(),a=await consumeCredential(s,proof,now);return issueSession(s,a,now,'password_totp');});
  }
  async function session(s,bearer,csrf,now){
   if(!token(bearer)||(csrf!==undefined&&!token(csrf)))deny();
@@ -195,7 +199,10 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,cer
    await audit(s,'session_revoked','success',now,a._id,null,a._id);return {status:'revoked'};
   });
  }
- function dispose(){disposed=true;sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
- return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,dispose});
+ const passkeyMaterial=createHmac('sha256',sessionMaterial).update('grs:pilot-passkey:challenge-key:v3').digest();
+ const passkeys=passkeyOrigin===undefined?null:createPilotPasskeys({origin:passkeyOrigin,material:passkeyMaterial,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code});
+ passkeyMaterial.fill(0);
+ function dispose(){disposed=true;passkeys?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
+ return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,dispose});
 }
 module.exports={createCanonicalPilotAuth,SESSION_TTL};

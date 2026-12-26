@@ -3,7 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),{randomByte
 const {COOKIE,cookieValue,originContract,createCanonicalPilotHttp}=require('../identity/production-auth-http');
 test('strict loopback origin and single opaque cookie parsing',()=>{
  assert.equal(originContract('http://127.0.0.1:31337').host,'127.0.0.1:31337');
- for(const bad of ['https://127.0.0.1:31337','http://localhost:31337','http://127.0.0.1:31337/','http://127.0.0.1:80','http://other.example.invalid:31337'])assert.throws(()=>originContract(bad),/REFUSED/);
+ assert.equal(originContract('http://localhost:31337').host,'localhost:31337');
+ for(const bad of ['https://127.0.0.1:31337','http://127.0.0.1:31337/','http://127.0.0.1:80','http://other.example.invalid:31337'])assert.throws(()=>originContract(bad),/REFUSED/);
  const value=randomBytes(32).toString('base64url'),name=COOKIE.session;
  assert.equal(cookieValue(name+'='+value,name),value);assert.equal(cookieValue(undefined,name),null);
  for(const bad of [name+'='+value+'; '+name+'='+value,name+'=bad',name,name+' ='+value,name+'='+value+'; '+name]) {

@@ -26,7 +26,8 @@ const schemas={
  pilot_accounts:record({canonicalEmail:email,emailVerifiedAt:date,emailRevision:integer(),sessionVersion:integer(),disabled:bool,fence:integer(),...commonTime}),
  pilot_owner_ceremonies:record({institutionId:id,email,ceremonyId:shortToken,handleDigest:hex64,state:enumString('prepared','claimed','completed','failed'),createdAt:date,expiresAt:date,consumedAt:nullable(date)},{seedCipher:string(256,'^[A-Za-z0-9_.:-]+$'),claimDigest:hex64}),
  pilot_credentials:record({identityId:id,active:bool,passwordHash,mfaCipher:string(256,'^[A-Za-z0-9_.:-]+$'),mfaKeyVersion:integer(1,1000000),lastStep:integer(-1),passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:shortToken,...commonTime}),
- pilot_passkeys:record({identityId:id,credentialId:tokenId,publicKey:string(2048,'^[A-Za-z0-9_-]+$'),rpID:string(253,'^[a-z0-9.-]+$'),counter:integer(0,4294967295),deviceType:enumString('singleDevice','multiDevice'),backedUp:bool,label:string(60),createdAt:date,lastUsedAt:nullable(date)}),
+ pilot_passkeys:record({identityId:id,credentialId:tokenId,publicKey:string(2048,'^[A-Za-z0-9_-]+$'),rpID:string(253,'^[a-z0-9.-]+$'),counter:integer(0,4294967295),deviceType:enumString('singleDevice','multiDevice'),backedUp:bool,label:string(60),active:bool,revision:integer(),revokedAt:nullable(date),createdAt:date,lastUsedAt:nullable(date)}),
+ pilot_passkey_challenges:record({challengeDigest:hex64,purpose:enumString('register','login'),origin:string(255),rpID:string(253),identityId:nullable(id),emailDigest:hex64,sessionId:nullable(id),sessionVersion:nullable(integer()),credentialRecordId:nullable(id),label:nullable(string(60)),createdAt:date,expiresAt:date,consumedAt:nullable(date)}),
  pilot_owner_grants:record(relation),
  pilot_owner_authorities:record({...relation,role:enumString('InstitutionAdmin')}),
  pilot_memberships:record({...relation,role,sourceInvitationId:id,issuerGrantId:id,issuerGrantRevision:integer(),issuerMembershipId:id,issuerMembershipRevision:integer(),revokedAt:nullable(date)}),
@@ -34,11 +35,11 @@ const schemas={
  pilot_pending:record({institutionId:id,departmentId:id,email,state:enumString('prepared','awaiting_code','delivery_failed','email_verified','locked','review_approved','review_denied','enrollment_activated'),challenge,revision:integer(),emailVerifiedAt:nullable(date),...commonTime},{review,activationReceipt:activeReceipt}),
  pilot_invites:record({institutionId:id,targetIdentityId:id,targetEmail:email,role,...issuer,issuedAt:date,expiresAt:date,state:enumString('prepared','awaiting_code','delivery_failed','locked','email_verified','accepted','revoked'),open:bool,revision:integer(),challenge,emailVerifiedAt:nullable(date),consumedAt:nullable(date),closedAt:nullable(date),...commonTime},{emailProofChallengeId:string(48,'^[a-f0-9]{48}$'),emailProofPurpose:enumString('staff-invite-email-verification'),emailProofConsumedAt:nullable(date),verifiedIdentityId:id,verifiedEmailRevision:integer(),verifiedSessionVersion:integer(),acceptanceReceipt}),
  pilot_email_changes:record({identityId:id,oldEmail:email,newEmail:email,oldEmailRevision:integer(),oldSessionVersion:integer(),oldEmailVerifiedAt:date,requestedAt:date,expiresAt:date,oldProof:challenge,newProof:challenge,oldVerifiedAt:nullable(date),newVerifiedAt:nullable(date),state:enumString('prepared','awaiting_codes','verified','changed','locked','delivery_failed','revoked','expired'),open:bool,revision:integer(),consumedAt:nullable(date),closedAt:nullable(date),...commonTime},{changeReceipt}),
- pilot_sessions:record({identityId:id,tokenDigest:hex64,csrfDigest:hex64,sessionVersion:integer(),mfaVerifiedAt:date,createdAt:date,expiresAt:date,revokedAt:nullable(date)}),
+ pilot_sessions:record({identityId:id,tokenDigest:hex64,csrfDigest:hex64,sessionVersion:integer(),authMethod:enumString('password_totp','passkey_uv'),mfaVerifiedAt:date,createdAt:date,expiresAt:date,revokedAt:nullable(date)}),
  // Minimal structured audit only: no unrestricted narrative, raw address or credential fields.
  pilot_audit:record({institutionId:nullable(id),actorId:nullable(id),subjectId:nullable(id),event:enumString('owner_bootstrap','login','logout','session_revoked','staff_invite_issued','staff_invite_verified','staff_invite_accepted','staff_invite_revoked','student_reviewed','student_activated','email_change_started','email_change_completed','email_change_revoked','membership_revoked','password_changed','passkey_registered','passkey_revoked'),outcome:enumString('success','denied','failed'),createdAt:date}),
  pilot_rate_limits:record({keyHash:hex64,windowStart:date,hits:integer(0,1000000),expiresAt:date}),
- pilot_migration_marker:object({_id:enumString('canonical-pilot-v2'),schemaVersion:{bsonType:'int',enum:[2]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
+ pilot_migration_marker:object({_id:enumString('canonical-pilot-v3'),schemaVersion:{bsonType:'int',enum:[3]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
 };
 if(Object.keys(CATALOG).join()!==Object.keys(schemas).join())throw Error('Pilot catalog contract mismatch');
 const ROLE_NAMES=Object.freeze({runtime:'grs_pilot_runtime',migration:'grs_pilot_schema_migrator'});
@@ -64,6 +65,8 @@ function validatorFor(collection){
   {state:'claimed',consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:true}},
   {state:{$in:['completed','failed']},consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:false}}
  ];
+ if(collection==='pilot_passkey_challenges')validator.$or=[{purpose:'register',identityId:{$type:'objectId'},sessionId:{$type:'objectId'},sessionVersion:{$type:'number'},credentialRecordId:{$type:'objectId'},label:{$type:'string'}},{purpose:'login',identityId:null,sessionId:null,sessionVersion:null,credentialRecordId:null,label:null},{purpose:'login',identityId:{$type:'objectId'},sessionId:null,sessionVersion:{$type:'number'},credentialRecordId:{$type:'objectId'},label:null}];
+ if(collection==='pilot_passkeys')validator.$or=[{active:true,revokedAt:null},{active:false,revokedAt:{$type:'date'}}];
  return validator;
 }
 module.exports={validatorFor,schemaDigest,roleContract,ROLE_NAMES,equivalent};

@@ -12,6 +12,7 @@ const CATALOG=Object.freeze({
  pilot_owner_ceremonies:[idx({handleDigest:1},true),idx({ceremonyId:1},true),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_credentials:[idx({identityId:1},true)],
  pilot_passkeys:[idx({credentialId:1},true),idx({identityId:1})],
+ pilot_passkey_challenges:[idx({challengeDigest:1},true),idx({identityId:1,purpose:1,consumedAt:1}),idx({expiresAt:1},false,{expireAfterSeconds:0})],
  pilot_owner_grants:[idx({institutionId:1},true)],
  pilot_owner_authorities:[idx({institutionId:1,identityId:1},true)],
  pilot_memberships:[idx({institutionId:1,identityId:1},true),idx({sourceInvitationId:1},true),idx({identityId:1,active:1,institutionId:1}),idx({institutionId:1,role:1,active:1,identityId:1})],
@@ -41,7 +42,7 @@ function configCheck(env){
  const seen=new Set();for(const [k,v] of uri.searchParams){if(seen.has(k)||!allowed.has(k)||allowed.get(k)!==v)return null;seen.add(k);}
  if(!seen.has('retryWrites')||!seen.has('w'))return null;
  // No actual config value enters output or report.
- return {markerDigest:createHash('sha256').update('grs:pilot:preflight:v2:'+env.GRS_PILOT_MARKER).digest('hex')};
+ return {markerDigest:createHash('sha256').update('grs:pilot:preflight:v3:'+env.GRS_PILOT_MARKER).digest('hex')};
 }
 function indexEqual(a,b){
  // Field ordering matters for Mongo compound keys. No sparse, collation,
@@ -59,7 +60,7 @@ function runtimeActions(name){
 function sameSet(a,b){return Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(x=>a.includes(x));}
 function catalogCheck(manifest,config){
  if(!config||!exact(manifest,['database','principal','migrationPrincipal','schemaVersion','markerDigest','state','collections','permissions'])||
- manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==2||
+ manifest.database!==DATABASE||manifest.principal!==PRINCIPAL||manifest.migrationPrincipal!==MIGRATOR||manifest.schemaVersion!==3||
  manifest.markerDigest!==config.markerDigest||manifest.state!=='planned'||!exact(manifest.collections,Object.keys(CATALOG))||!exact(manifest.permissions,Object.keys(CATALOG)))return false;
  return Object.entries(CATALOG).every(([name,indexes])=>{
   const c=manifest.collections[name];return exact(c,['indexes','validatorMode'])&&c.validatorMode==='strict-error'&&Array.isArray(c.indexes)&&c.indexes.length===indexes.length&&
