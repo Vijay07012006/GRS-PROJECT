@@ -511,6 +511,28 @@ test('hosted staging bootstrap and six MFA-backed roles on isolated CI replica',
    const scope=await fetch(base+'/api/v2/institutions/'+org+'/context',{headers:{cookie:cookies[role]}});assert.equal(scope.status,200);assert.equal((await scope.json()).role,role);
    const accountStatus=await fetch(base+'/api/v2/account/security',{headers:{cookie:cookies[role]}});assert.equal(accountStatus.status,200);const dto=await accountStatus.json();assert.equal(dto.email,email(label));assert.equal(dto.mfaRequired,true);assert.equal(dto.canChangePassword,true);assert.equal(dto.password,undefined);assert.equal(dto.mfaCipher,undefined);
   }
+  // Exercise controlled ownership test with a fake transport, never external mail.
+  const {createControlledEmailTestService}=require('../notifications/controlled-email-test-service');
+  const {createControlledEmailTestRepository}=require('../notifications/controlled-email-test-repository');
+  const admin=await Admin.findOne({loginKey:email('institution-admin')}).select('+mfaCipher').lean();
+  const notOwner=await Admin.findOne({loginKey:email('triage')}).lean();
+  const ownerActor=auth(String(admin._id),'Admin'),otherActor=auth(String(notOwner._id),'Admin');
+  const staffKey=Buffer.from(env.GRS_MFA_ENCRYPTION_KEY,'base64url'),staffSecret=decryptSecret(admin.mfaCipher,staffKey,ownerActor.id);
+  let testTime=Date.now()+30000, delivered; const testKey=randomBytes(32),testEmail='fixture@grs-fixture.net';
+  const fakeSender={send:async body=>{assert.equal(body.email,testEmail);assert.equal(body.purpose,'staging-email-test');delivered=body.otp;return {status:'accepted'};}};
+  const testService=createControlledEmailTestService(createControlledEmailTestRepository(),{clock:()=>testTime,keyProvider:()=>staffKey,config:()=>({email:testEmail,key:testKey,sender:fakeSender})});
+  await assert.rejects(testService.status(otherActor,org),/FORBIDDEN/);
+  const baseTest='/api/v2/institutions/'+org+'/administration/email-test';
+  assert.equal((await fetch(base+baseTest,{headers:{cookie:cookies.InstitutionAdmin}})).status,404,'Actual delivery route not mounted in normal staging');
+  const bodyTest={currentPassword:passwords['institution-admin'],authenticatorCode:totp(staffSecret,Math.floor(testTime/30000)),confirm:true};
+  assert.equal((await testService.start(ownerActor,org,bodyTest)).state,'awaiting_code');
+  assert.equal((await testService.status(ownerActor,org)).attemptsRemaining,5);
+  const wrong=String((Number(delivered)+1)%1000000).padStart(6,'0');await assert.rejects(testService.verify(ownerActor,org,{code:wrong}),/EMAIL_CODE_INVALID/);
+  assert.equal((await testService.status(ownerActor,org)).attemptsRemaining,4);
+  const proofRace=await Promise.allSettled([testService.verify(ownerActor,org,{code:delivered}),testService.verify(ownerActor,org,{code:delivered})]);
+  assert.equal(proofRace.filter(x=>x.status==='fulfilled').length,1);
+  const safeResult=await Admin.findById(ownerActor.id).select('+emailDeliveryTest').lean();assert.equal(safeResult.emailDeliveryTest.state,'verified');assert.equal(safeResult.emailDeliveryTest.digest,undefined);assert.equal(safeResult.sessionVersion,0);assert.equal(await Admin.countDocuments(),5);assert.equal(await Student.countDocuments(),1);
+  staffSecret.fill(0);staffKey.fill(0);testKey.fill(0);
   const route='/api/v2/institutions/'+org+'/cases',created=await post(route,{title:'Staging verification case',description:'Synthetic case lifecycle',category:'technology'},cookies.Student);assert.equal(created.status,201);const caseId=(await created.json()).id;assert(caseId);assert.equal(await Case.countDocuments(),1);
   assert.equal((await fetch(base+route,{headers:{cookie:cookies.InstitutionAdmin}})).status,403);assert.equal((await fetch(base+'/api/v2/institutions/'+org+'/audit/'+caseId,{headers:{cookie:cookies.Auditor}})).status,200);
   assert.equal((await fetch(base+'/api/college',{headers:{cookie:cookies.Student}})).status,404);assert.equal((await fetch(base+route,{headers:{cookie:gate}})).status,401);

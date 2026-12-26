@@ -17,7 +17,7 @@ async function assertRateLimitIndexes(collection=Bucket.collection){
 // (including IPv6 subnet normalization); the raw key never reaches MongoDB.
 class MongoRateLimitStore{
  constructor({scope,secret,collection=Bucket.collection,clock=()=>Date.now()}){
-  if(!['auth','api','gate','staging-auth','account-security','passkey-source','passkey-identity'].includes(scope)||typeof secret!=='string'||Buffer.byteLength(secret)<32)throw new RateLimitUnavailable();
+  if(!['auth','api','gate','staging-auth','account-security','passkey-source','passkey-identity','email-test'].includes(scope)||typeof secret!=='string'||Buffer.byteLength(secret)<32)throw new RateLimitUnavailable();
   this.prefix='grs-v2-'+scope+':';this.localKeys=false;this.collection=collection;this.clock=clock;
   this.material=createHmac('sha256',secret).update('grs:rate-limit:v1:'+scope).digest();
  }

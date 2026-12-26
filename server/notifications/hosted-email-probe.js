@@ -8,9 +8,9 @@ const Bucket = require('../model/RateLimitBucket');
 const DAY_MS = 86400000;
 const MAX_MS = 1500;
 const SANDBOX_LIMIT = 3;
-function createDailyProbeReservation({ collection = Bucket.collection, signingSecret, clock = Date.now } = {}) {
-  if (typeof signingSecret !== 'string' || Buffer.byteLength(signingSecret) < 32) throw Error('Probe quota unavailable');
-  const keyHash = createHmac('sha256', signingSecret).update('grs:email-sandbox-probe:v1').digest('hex');
+function createDailyProbeReservation({ collection = Bucket.collection, signingSecret, clock = Date.now, kind = 'sandbox' } = {}) {
+  if (typeof signingSecret !== 'string' || Buffer.byteLength(signingSecret) < 32 || !['sandbox','controlled-test'].includes(kind)) throw Error('Probe quota unavailable');
+  const keyHash = createHmac('sha256', signingSecret).update(kind === 'sandbox' ? 'grs:email-sandbox-probe:v1' : 'grs:email-controlled-test:v1').digest('hex');
   return async function reserve() {
     const now = clock();
     if (!Number.isSafeInteger(now) || now < 0) return false;
@@ -30,6 +30,7 @@ function createDailyProbeReservation({ collection = Bucket.collection, signingSe
 async function runHostedEmailProbe(env = process.env, { fetchImpl = fetch, makeReservation = createDailyProbeReservation } = {}) {
   if (env.GRS_BREVO_MODE === undefined || env.GRS_BREVO_MODE === 'off') return { status: 'disabled' };
   // Even an accidental controlled-test or production mode cannot send from this startup path.
+  if (env.GRS_BREVO_MODE === 'controlled-test') return { status: 'manual_test_only' };
   if (env.GRS_BREVO_MODE !== 'sandbox') return { status: 'configuration_error' };
   try {
     hostedStagingConfig(env);

@@ -97,6 +97,21 @@ async function protectedChecks(pass){
    const cookies=await context.cookies();assert(cookies.some(c=>c.name==='grs_dev_session'&&c.httpOnly&&c.sameSite==='Strict'));assert.equal(await page.evaluate(()=>document.cookie.includes('grs_dev_session')),false);
    if(role==='InstitutionAdmin'){
     await waitVisible(page.getByRole('heading',{name:'Institution administration'}));assert.equal(await page.locator('.grs-list button').count(),0);assert.equal(await page.getByText('Study area Wi-Fi connection',{exact:true}).count(),0);await page.getByRole('button',{name:'SLA policy'}).click();await waitVisible(page.getByRole('heading',{name:'Resolution targets'}));
+    // Controlled email-test panel UI contract, mock-only; no provider request.
+    stage='controlled email delivery panel mock';let testState='ready',sent=0,verified=0;const otp=String(require('node:crypto').randomInt(0,1000000)).padStart(6,'0');
+    await page.route('**/api/v2/institutions/*/administration/email-test**',async route=>{
+     const path=new URL(route.request().url()).pathname;
+     if(path.endsWith('/start')){const body=route.request().postDataJSON();assert.deepEqual(Object.keys(body).sort(),['authenticatorCode','confirm','currentPassword']);assert.equal(body.confirm,true);assert.equal(body.currentPassword,pass);sent++;testState='awaiting_code';}
+     if(path.endsWith('/verify')){assert.deepEqual(route.request().postDataJSON(),{code:otp});verified++;testState='verified';}
+     await route.fulfill({json:{state:testState,...(testState==='awaiting_code'?{expiresAt:Date.now()+600000,attemptsRemaining:5}:{})}});
+    });
+    await page.getByRole('button',{name:'Staff memberships'}).click();await waitVisible(page.getByRole('heading',{name:'Email delivery verification'}));
+    await page.getByLabel('Current account password',{exact:true}).fill(pass);await page.getByLabel('Fresh authenticator code',{exact:true}).fill('000000');
+    assert.equal(await page.getByRole('button',{name:'Send test code',exact:true}).isEnabled(),false);
+    await page.getByLabel('Send one real test email to the configured private mailbox.').check();await page.getByRole('button',{name:'Send test code',exact:true}).click();await waitVisible(page.getByLabel('Email verification code'));
+    await page.getByLabel('Email verification code').fill(otp);await page.getByRole('button',{name:'Verify email code'}).click();await waitVisible(page.getByText('Email ownership confirmed for this staging test. No enrollment or login permission changed.'));assert.equal(sent,1);assert.equal(verified,1);
+    await assertNoOverflow(page);
+
    }else{
     await waitVisible(page.locator('.grs-list button').first());
     const expected=role==='Triage'||role==='Resolver'?1:2;assert.equal(await page.locator('.grs-list button').count(),expected);

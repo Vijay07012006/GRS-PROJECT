@@ -4,7 +4,8 @@ const STAGING_DAILY_LIMIT = 3;
 const ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 const purposes = Object.freeze({
   'student-email-verification': 'Verify your GRS student email',
-  'staff-invite-email-verification': 'Verify your GRS staff invitation email'
+  'staff-invite-email-verification': 'Verify your GRS staff invitation email',
+  'staging-email-test': 'GRS private email delivery test'
 });
 function actualEmail(value) {
   return typeof value === 'string' && normalizeStaffEmail(value) === value &&
@@ -22,13 +23,14 @@ function createBrevoOtpSender({ apiKey, senderEmail, testRecipient, mode = 'sand
         !/^\d{6}$/.test(otp) || !Number.isSafeInteger(expiresAt) || expiresAt - Date.now() < 60000 ||
         expiresAt - Date.now() > 600000) throw new Error('Invalid or expiring email delivery');
     if (mode === 'controlled-test') {
+      if (purpose !== 'staging-email-test') throw new Error('Invalid or expiring email delivery');
       // Reserve BEFORE any provider call. A failed or ambiguous call still counts.
       // The caller must implement a durable atomic quota reservation shared across replicas.
       try {
         if (await reserveSlot({ limit: STAGING_DAILY_LIMIT, day: new Date().toISOString().slice(0, 10) }) !== true) return { status: 'test_quota_exhausted' };
       } catch { return { status: 'test_quota_unavailable' }; }
     }
-    const textContent = `Your GRS email verification code is ${otp}.\n\nThe code expires shortly and can only be used once. It verifies email ownership, not institutional enrollment. If you did not request this code, ignore this message. Never share this code.`;
+    const textContent = purpose === 'staging-email-test' ? `Your GRS private staging test code is ${otp}.\n\nThis code expires shortly and can only be used once in the protected staging email test panel. It does not grant a login, change a password, or create an account. Do not share it.` : `Your GRS email verification code is ${otp}.\n\nThe code expires shortly and can only be used once. It verifies email ownership, not institutional enrollment. If you did not request this code, ignore this message. Never share this code.`;
     try {
       const response = await fetchImpl(ENDPOINT, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),

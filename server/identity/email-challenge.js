@@ -4,7 +4,7 @@ const { randomBytes, randomInt, createHmac, timingSafeEqual } = require('node:cr
 const { id, normalizeStaffEmail } = require('./policy');
 const TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
-const PURPOSES = new Set(['student-email-verification', 'staff-invite-email-verification']);
+const PURPOSES = new Set(['student-email-verification', 'staff-invite-email-verification', 'staging-email-test']);
 const contextOK = c => c && id(c.institutionId) && id(c.pendingId) && PURPOSES.has(c.purpose) &&
   typeof c.email === 'string' && normalizeStaffEmail(c.email) === c.email;
 const validKey = k => Buffer.isBuffer(k) && k.length === 32;

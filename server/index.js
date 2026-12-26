@@ -80,6 +80,14 @@ if(workflowEnabled()){
   const {createAccountSecurityRepository}=require('./identity/account-security-repository');
   const passwordLimit=rateLimit({...rateOptions('account-security',15*60*1000,5),keyGenerator:r=>r.auth.role+':'+r.auth.id});
   app.use('/api/v2',createAccountSecurityRouter(createAccountSecurityService(createAccountSecurityRepository()),{passwordLimit}));
+  // Optional, owner-only controlled email test. Sandbox/off modes never mount it.
+  if(hostedStaging&&process.env.GRS_BREVO_MODE==='controlled-test'){
+   const {createControlledEmailTestRouter}=require('./routes/controlledEmailTestRoute');
+   const {createControlledEmailTestService}=require('./notifications/controlled-email-test-service');
+   const {createControlledEmailTestRepository}=require('./notifications/controlled-email-test-repository');
+   const testLimit=rateLimit({...rateOptions('email-test',15*60*1000,12),keyGenerator:r=>r.auth.id});
+   app.use('/api/v2',createControlledEmailTestRouter(createControlledEmailTestService(createControlledEmailTestRepository()),{startLimit:passwordLimit,verifyLimit:testLimit}));
+  }
   const {createPasskeyRouter}=require('./routes/passkeyRoute');
   const {createPasskeyService}=require('./identity/passkey-service');
   const {createPasskeyRepository}=require('./identity/passkey-repository');

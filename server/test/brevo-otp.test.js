@@ -38,11 +38,11 @@ test('controlled delivery cannot be enabled without a quota reservation and neve
   const reject = async () => { assert.fail('Unexpected provider call'); };
   for (const [reserveSlot, status] of [[async () => false, 'test_quota_exhausted'], [async () => { throw Error('private'); }, 'test_quota_unavailable']]) {
     const sender = createBrevoOtpSender({ ...config(), mode: 'controlled-test', reserveSlot }, reject);
-    assert.deepEqual(await sender.send(input()), { status });
+    assert.deepEqual(await sender.send({...input(), purpose:'staging-email-test'}), { status });
   }
   let reserved = false;
   const sender = createBrevoOtpSender({ ...config(), mode: 'controlled-test', reserveSlot: async ({ limit, day }) => { assert.equal(limit, 3); assert.match(day, /^\d{4}-\d{2}-\d{2}$/); reserved = true; return true; } }, async (url, opts) => {
     assert.equal(reserved, true); assert.equal(Object.hasOwn(JSON.parse(opts.body), 'headers'), false); return { status: 201 };
   });
-  assert.deepEqual(await sender.send(input()), { status: 'accepted' });
+  assert.deepEqual(await sender.send({...input(), purpose:'staging-email-test'}), { status: 'accepted' });
 });
