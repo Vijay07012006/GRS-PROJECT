@@ -5,6 +5,9 @@ const {PolicyError}=require('../workflow/policy');
 const {MAX_ATTEMPTS}=require('../identity/email-challenge');
 const OWNER='institution-admin@grs-staging.example.invalid';
 const fail=code=>{throw new PolicyError(code);};
+// Compare the same three database fields explicitly; none is a literal credential.
+const proofFields=Object.freeze(['password','mfaCipher','mfaLastStep']);
+const sameStoredProof=(row,snapshot)=>Boolean(row&&snapshot&&proofFields.every(field=>row[field]===snapshot[field]));
 function createControlledEmailTestRepository(scoped=createRepository()){
  const filter=a=>({_id:a.id,loginKey:OWNER,email:OWNER,sessionVersion:a.sessionVersion,mfaEnabled:true,disabled:{$ne:true}});
  const projection='_id password sessionVersion mfaLastStep +mfaCipher +emailDeliveryTest';
@@ -24,7 +27,7 @@ function createControlledEmailTestRepository(scoped=createRepository()){
   read:(a,org)=>scoped.transaction(s=>authorized(a,org,s)),
   begin:(a,org,snapshot,step,record,at)=>scoped.transaction(async s=>{
    const row=await authorized(a,org,s,true);
-   if(row.password!==snapshot.password||row.mfaCipher!==snapshot.mfaCipher||row.mfaLastStep!==snapshot.mfaLastStep)fail('TEST_PROOF_FAILED');
+   if(!sameStoredProof(row,snapshot))fail('TEST_PROOF_FAILED');
    if(activeRecord(a,org,row.emailDeliveryTest,at)&&['sending','accepted'].includes(row.emailDeliveryTest.state))fail('TEST_ALREADY_PENDING');
    if(!await update({...filter(a),password:row.password,mfaCipher:row.mfaCipher,mfaLastStep:row.mfaLastStep},{$set:{mfaLastStep:step,emailDeliveryTest:{...record,institutionId:org,sessionVersion:a.sessionVersion,state:'sending'}},$inc:{workflowFence:1}},s))fail('TEST_PROOF_FAILED');
   }),
@@ -46,4 +49,4 @@ function createControlledEmailTestRepository(scoped=createRepository()){
   })
  };
 }
-module.exports={createControlledEmailTestRepository};
+module.exports={createControlledEmailTestRepository,sameStoredProof};

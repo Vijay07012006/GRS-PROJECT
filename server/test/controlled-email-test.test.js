@@ -34,3 +34,11 @@ test('expiry, repeated failures, revoked owner, unknown provider outcome and inv
 test('all controlled email test routes require staff session before calling service',async()=>{
  const express=require('express'),app=express();const saved=process.env.JWT_SECRET;process.env.JWT_SECRET=randomBytes(32).toString('hex');app.use(express.json());app.use('/api/v2',createControlledEmailTestRouter({status:()=>assert.fail('Unauthorized service access'),start:()=>assert.fail('Unauthorized send'),verify:()=>assert.fail('Unauthorized verify')}));const server=app.listen(0,'127.0.0.1');try{await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port+'/api/v2/institutions/'+id()+'/administration/email-test';assert.equal((await fetch(base)).status,401);for(const action of ['start','verify'])assert.equal((await fetch(base+'/'+action,{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);}finally{await new Promise(r=>server.close(r));if(saved===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=saved;}
 });
+
+test('stored proof comparison rejects changes to each proof field separately and never coerces',()=>{
+ const {sameStoredProof}=require('../notifications/controlled-email-test-repository');
+ const row=Object.fromEntries([['password',randomBytes(24).toString('hex')],['mfaCipher',randomBytes(24).toString('hex')],['mfaLastStep',123]]);
+ assert.equal(sameStoredProof(row,{...row}),true);assert.equal(sameStoredProof(row,null),false);
+ for(const field of Object.keys(row))assert.equal(sameStoredProof(row,{...row,[field]:randomBytes(24).toString('hex')}),false);
+ assert.equal(sameStoredProof(row,{...row,mfaLastStep:String(row.mfaLastStep)}),false);
+});
