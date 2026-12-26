@@ -39,6 +39,8 @@ jobs:
         run: node --test edge/edge-canonical-browser-header-plan.test.mjs
       - name: Verify concrete Cloudflare Worker binding and identity contract
         run: node --test edge/edge-worker-entrypoint.test.mjs
+      - name: Verify isolated GitHub OAuth gateway and SQLite state
+        run: node --test edge/github-oauth-worker.test.mjs
       - name: Verify offline generated Worker assets match exact edge build
         shell: bash
         run: |
@@ -121,6 +123,8 @@ jobs:
         run: node --test server/integration/edge-preview-runtime-mongo.test.js
       - name: Install locked Chromium test browser
         run: cd server && npx --no-install playwright install --with-deps chromium
+      - name: Verify offline cross-site GitHub OAuth browser callback
+        run: node --test edge/github-oauth-browser.integration.test.mjs
       - name: Isolated browser workflow verification
         run: npm run test:browser --prefix server
       - name: Build and smoke-test release container

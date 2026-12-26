@@ -2,6 +2,7 @@
 import {APP_HEADER_FIELDS,EDGE_COOKIE_NAMES,canonicalRequestTarget,canonicalAppHeaderValues,canonicalEdgeCookieHeader,
  trustedEdgePolicy,createEdgeSigner,freshNonce,fieldsFromRequest,edgeEnvelopeHeaders} from './edge-request-protocol.mjs';
 
+import {isGithubOAuthGate,consumeGithubOAuthAdmission} from './github-oauth-gate.mjs';
 const deny=()=>{throw Error('EDGE_WORKER_REFUSED');};
 const I='[a-f0-9]{24}', K='(?:student|staff)', p='/api/pilot', m=p+'/memberships';
 const rules=[];
@@ -132,10 +133,11 @@ async function safeResponse(upstream,rule,target,signal){
  if(signal.aborted)deny();const bytes=new Uint8Array(size);let pos=0;for(const chunk of chunks){bytes.set(chunk,pos);pos+=chunk.byteLength;}
  return new Response(bytes,{status:upstream.status,headers});
 }
-export async function createEdgeWorkerHandler({policy,privateKey,publicKeySpki,accessAudience,approvedEmail,approvedStableId=null,assetPaths=[],fetchOrigin=globalThis.fetch,clock=Date.now,cryptoImpl=globalThis.crypto,timeoutMs=20000}={}){
+// Shared signer remains private. Only the two exact named authority
+// factories below can supply admission; no exported arbitrary verifier.
+async function createSignedHandler({policy,privateKey,publicKeySpki,assetPaths,fetchOrigin,clock,cryptoImpl,timeoutMs},authorize){
  const p=trustedEdgePolicy(policy),assets=validatedAssets(assetPaths);
- if(typeof accessAudience!=='string'||!audiencePattern.test(accessAudience)||!exactEmail(approvedEmail)||approvedStableId!==null&&(typeof approvedStableId!=='string'||!stablePattern.test(approvedStableId))||typeof fetchOrigin!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>25000)deny();
- if(hex(new Uint8Array(await cryptoImpl.subtle.digest('SHA-256',encoder.encode(accessAudience))))!==p.accessAudienceDigestHex)deny();
+ if(typeof fetchOrigin!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>25000)deny();
  const signer=await createEdgeSigner({privateKey,publicKeySpki,policy:p,clock,cryptoImpl});
  return async function handle(request,ctx){
   let phase='admission',timer,controller;
@@ -145,10 +147,8 @@ export async function createEdgeWorkerHandler({policy,privateKey,publicKeySpki,a
    const host=request.headers.get('host');if(host!==null&&host!==u.host)deny();
    const target=canonicalRequestTarget(u.pathname+u.search),rule=edgeRouteRule(request.method,target,assets);
    const selectedEntries=selectHeaders(request),selected=canonicalAppHeaderValues(selectedEntries);assertEdgeRouteHeaders(rule,selected);
-   const access=ctx?.access;if(!access||access.aud!==accessAudience||typeof access.getIdentity!=='function')deny();
    controller=new AbortController();const admissionDeadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('EDGE_TIMEOUT'));},timeoutMs);});
-   const identity=await Promise.race([access.getIdentity(),admissionDeadline]);
-   if(!identity||!exactEmail(identity.email)||identity.email!==approvedEmail||approvedStableId!==null&&identity.user_uuid!==approvedStableId)deny();
+   if(await Promise.race([authorize(request,ctx),admissionDeadline])!==true)deny();
    const body=await Promise.race([boundedBody(request,rule,controller.signal),admissionDeadline]);
    const fields=await fieldsFromRequest({policy:p,method:request.method,target,headers:selectedEntries,body,timestampMs:clock(),nonceHex:freshNonce(cryptoImpl),cryptoImpl});
    const signature=await signer.sign(fields),headers=new Headers();
@@ -163,4 +163,20 @@ export async function createEdgeWorkerHandler({policy,privateKey,publicKeySpki,a
    return await Promise.race([safeResponse(response,rule,target,controller.signal),deadline]);
   }catch{return generic(phase==='origin'?503:403);}finally{if(timer!==undefined)clearTimeout(timer);}
  };
+}
+
+export async function createEdgeWorkerHandler({policy,privateKey,publicKeySpki,accessAudience,approvedEmail,approvedStableId=null,assetPaths=[],fetchOrigin=globalThis.fetch,clock=Date.now,cryptoImpl=globalThis.crypto,timeoutMs=20000}={}){
+ const p=trustedEdgePolicy(policy);
+ if(typeof accessAudience!=='string'||!audiencePattern.test(accessAudience)||!exactEmail(approvedEmail)||approvedStableId!==null&&(typeof approvedStableId!=='string'||!stablePattern.test(approvedStableId)))deny();
+ if(hex(new Uint8Array(await cryptoImpl.subtle.digest('SHA-256',encoder.encode(accessAudience))))!==p.accessAudienceDigestHex)deny();
+ return createSignedHandler({policy:p,privateKey,publicKeySpki,assetPaths,fetchOrigin,clock,cryptoImpl,timeoutMs},async(_request,ctx)=>{
+  const access=ctx?.access;if(!access||access.aud!==accessAudience||typeof access.getIdentity!=='function')deny();
+  const identity=await access.getIdentity();
+  if(!identity||!exactEmail(identity.email)||identity.email!==approvedEmail||approvedStableId!==null&&identity.user_uuid!==approvedStableId)deny();
+  return true;
+ });
+}
+export async function createGithubOAuthSignedHandler({gate,policy,privateKey,publicKeySpki,assetPaths=[],fetchOrigin=globalThis.fetch,clock=Date.now,cryptoImpl=globalThis.crypto,timeoutMs=20000}={}){
+ const p=trustedEdgePolicy(policy);if(!isGithubOAuthGate(gate,p))deny();
+ return createSignedHandler({policy:p,privateKey,publicKeySpki,assetPaths,fetchOrigin,clock,cryptoImpl,timeoutMs},(request,grant)=>consumeGithubOAuthAdmission(gate,request,grant));
 }
