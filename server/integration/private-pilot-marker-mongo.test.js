@@ -14,11 +14,11 @@ test('actual BSON private marker validator distinct from synthetic marker, certi
   await f.db.createCollection(MARKER,{validator:plannedValidator(MARKER),validationLevel:'strict',validationAction:'error'});
   const collection=f.db.collection(MARKER);
   await assert.rejects(collection.insertOne({...marker,syntheticOnly:true}),e=>e.code===121);
-  await assert.rejects(collection.insertOne({...marker,_id:'canonical-pilot-v7'}),e=>e.code===121);
+  await assert.rejects(collection.insertOne({...marker,_id:'canonical-pilot-v8'}),e=>e.code===121);
   await collection.insertOne(marker);
   await assert.rejects(collection.updateOne({_id:MARKER_ID},{$set:{state:'ready',readyAt:new Date(now)}}),e=>e.code===121);
   await collection.updateOne({_id:MARKER_ID},{$set:{state:'provisioned',provisionedAt:new Date(now)}});
-  const payload={purpose:'grs-private-pilot-release-v7',scope:SCOPE,approvalId:config.approvalId,schemaVersion:VERSION,catalogDigest:marker.catalogDigest,bindingDigest:marker.bindingDigest,origin:config.origin,activationDigest:activationDigest(config.activationKey),issuedAt:now,expiresAt:now+86400000};
+  const payload={purpose:'grs-private-pilot-release-v8',scope:SCOPE,approvalId:config.approvalId,schemaVersion:VERSION,catalogDigest:marker.catalogDigest,bindingDigest:marker.bindingDigest,origin:config.origin,activationDigest:activationDigest(config.activationKey),issuedAt:now,expiresAt:now+86400000};
   const certificate={payload,signature:sign(null,payloadBytes(payload),keys.privateKey).toString('base64url')};
   await collection.updateOne({_id:MARKER_ID},{$set:{state:'ready',readyAt:new Date(now),certificate}});
   const observed=await collection.findOne({_id:MARKER_ID});assert.doesNotThrow(()=>assertMarker(observed,config,'fixture-rs','ready',now));

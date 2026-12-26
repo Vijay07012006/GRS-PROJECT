@@ -25,7 +25,7 @@ function readPrivatePilotConfig(env,kind,operation=''){
  const names=[...COMMON,...(kind==='runtime'?RUNTIME:MIGRATION)];
  const required=names.filter(n=>n!=='GRS_PILOT_RELEASE_CERTIFICATE'||operation==='certify');
  if(env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!==(kind==='runtime'?'private-runtime':'private-migrate')||required.some(n=>typeof env[n]!=='string')||
- Object.keys(env).some(n=>n.startsWith('GRS_PILOT_')&&!names.includes(n)||n.startsWith('GRS_BREVO_')||n.startsWith('GRS_STAGING_')||n.startsWith('GRS_MFA_')||n.startsWith('GRS_STUDENT_MFA_')||n.startsWith('GRS_REQUIRE_')||['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_HOSTED_STAGING_ENABLED','GRS_STAGING_ACCESS_KEY','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(n)))refuse();
+ Object.keys(env).some(n=>n.startsWith('GRS_PILOT_')&&!names.includes(n)||n.startsWith('GRS_PREVIEW_')||n==='GRS_CANONICAL_PREVIEW_MODE'||n.startsWith('GRS_BREVO_')||n.startsWith('GRS_STAGING_')||n.startsWith('GRS_MFA_')||n.startsWith('GRS_STUDENT_MFA_')||n.startsWith('GRS_REQUIRE_')||['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_HOSTED_STAGING_ENABLED','GRS_STAGING_ACCESS_KEY','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(n)))refuse();
  if(!hex(env.GRS_PILOT_MARKER)||! /^[A-Z0-9][A-Z0-9-]{7,63}$/.test(env.GRS_PILOT_APPROVAL_ID)||! /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.mongodb\.net$/.test(env.GRS_PILOT_ATLAS_HOST))refuse();
  let origin,uri;const raw=env[kind==='runtime'?'GRS_PILOT_APP_URI':'GRS_PILOT_MIGRATION_URI'];
  try{origin=new URL(env.GRS_PILOT_ORIGIN);uri=new URL(raw);}catch{refuse();}
@@ -37,15 +37,15 @@ function readPrivatePilotConfig(env,kind,operation=''){
  if(!['retryWrites','w','tls','authSource'].every(k=>seen.has(k)))refuse();
  const base={kind,origin:origin.origin,host:env.GRS_PILOT_ATLAS_HOST,uri:raw,marker:env.GRS_PILOT_MARKER,approvalId:env.GRS_PILOT_APPROVAL_ID,releasePublicKey:publicKey(env.GRS_PILOT_RELEASE_PUBLIC_KEY)};
  if(kind==='runtime'){
-  if(env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_HEALTH_ONLY_V7'||env.RENDER!=='true'||env.RENDER_EXTERNAL_URL!==base.origin||
+  if(env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_HEALTH_ONLY_V8'||env.RENDER!=='true'||env.RENDER_EXTERNAL_URL!==base.origin||
     !hex(env.GRS_PILOT_ACTIVATION_KEY)||!hex(env.GRS_PILOT_HEALTH_KEY)||new Set([base.marker,env.GRS_PILOT_ACTIVATION_KEY,env.GRS_PILOT_HEALTH_KEY]).size!==3)refuse();
   const port=Number(env.PORT);if(typeof env.PORT!=='string'||! /^[1-9][0-9]{3,4}$/.test(env.PORT)||!Number.isInteger(port)||port<1024||port>65535)refuse();
   const config=Object.freeze({...base,activationKey:env.GRS_PILOT_ACTIVATION_KEY,healthKey:env.GRS_PILOT_HEALTH_KEY,proxyIps:proxyIps(env.GRS_PILOT_TRUSTED_PROXY_IPS),port});BRAND.add(config);return config;
  }
- if(!['init','certify','inspect'].includes(operation)||env.GRS_PILOT_MIGRATION_CONFIRMATION!=={init:'CREATE_EMPTY_PRIVATE_PILOT_V7',inspect:'INSPECT_PRIVATE_PILOT_V7',certify:'CERTIFY_PRIVATE_HEALTH_ONLY_V7'}[operation]||
+ if(!['init','certify','inspect'].includes(operation)||env.GRS_PILOT_MIGRATION_CONFIRMATION!=={init:'CREATE_EMPTY_PRIVATE_PILOT_V8',inspect:'INSPECT_PRIVATE_PILOT_V8',certify:'CERTIFY_PRIVATE_HEALTH_ONLY_V8'}[operation]||
  (operation!=='certify'&&env.GRS_PILOT_RELEASE_CERTIFICATE!==undefined))refuse();
  const config=Object.freeze({...base,operation,certificate:env.GRS_PILOT_RELEASE_CERTIFICATE});BRAND.add(config);return config;
 }
-const activationDigest=value=>{if(!hex(value))refuse();return createHash('sha256').update('grs:private-pilot-activation:v7:'+value).digest('hex');};
+const activationDigest=value=>{if(!hex(value))refuse();return createHash('sha256').update('grs:private-pilot-activation:v8:'+value).digest('hex');};
 const isPrivatePilotConfig=(value,kind)=>BRAND.has(value)&&value.kind===kind;
 module.exports={readPrivatePilotConfig,activationDigest,isPrivatePilotConfig};

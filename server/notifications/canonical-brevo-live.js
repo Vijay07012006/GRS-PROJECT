@@ -12,7 +12,7 @@ const address=v=>typeof v==='string'&&normalizeStaffEmail(v)===v&&!/(?:^|\.)(?:i
 // exactly this consented recipient, verified sender, purpose, tenant and mode.
 function providerPolicyDigest(policy){
  if(!exact(policy,['mode','sender','domain','recipient','institutionId','purpose','consentDigest','dailyLimit','endpoint'])||!['live','sandbox'].includes(policy.mode)||!address(policy.sender)||!address(policy.recipient)||policy.sender.split('@')[1]!==policy.domain||policy.recipient===policy.sender||! /^[a-f0-9]{24}$/.test(policy.institutionId)||policy.purpose!==PURPOSE||!HEX(policy.consentDigest)||!Number.isInteger(policy.dailyLimit)||policy.dailyLimit<1||policy.dailyLimit>MAX_DAILY||policy.endpoint!==ENDPOINT)refuse();
- return createHash('sha256').update(JSON.stringify(['grs:pilot-delivery-policy:v7',policy.mode,policy.sender,policy.domain,policy.recipient,policy.institutionId,policy.purpose,policy.consentDigest,policy.dailyLimit,policy.endpoint])).digest('hex');
+ return createHash('sha256').update(JSON.stringify(['grs:pilot-delivery-policy:v8',policy.mode,policy.sender,policy.domain,policy.recipient,policy.institutionId,policy.purpose,policy.consentDigest,policy.dailyLimit,policy.endpoint])).digest('hex');
 }
 // Dedicated secret input object only; never reuse staging/legacy environment.
 // The caller separates these names from the health-only base environment.
@@ -30,7 +30,7 @@ function readCanonicalProviderConfig(values){
 // Never store raw address, OTP, request ID or API credential.
 async function reserveDeliveryAttempt(collection,{key,requestId,policyDigest,now,limit}){
  if(!Buffer.isBuffer(key)||key.length!==32||!HEX(policyDigest)||typeof requestId!=='string'||! /^[a-f0-9]{48}$/.test(requestId)||!Number.isSafeInteger(now)||now<0||!Number.isInteger(limit)||limit<1||limit>MAX_DAILY)refuse();
- const digest=(...parts)=>createHmac('sha256',key).update(JSON.stringify(['grs:provider-reservation:v7',...parts])).digest('hex');
+ const digest=(...parts)=>createHmac('sha256',key).update(JSON.stringify(['grs:provider-reservation:v8',...parts])).digest('hex');
  const requestHash=digest('request',requestId),dayStart=Math.floor(now/DAY)*DAY,day=new Date(dayStart),dayEnd=new Date(dayStart+DAY),quotaHash=digest('quota',policyDigest);
  try{await collection.insertOne({_id:new ObjectId(),keyHash:requestHash,windowStart:new Date(0),hits:1,expiresAt:new Date(now+2*DAY)});}catch(e){if(e?.code===11000)return false;throw Error('Private reservation unavailable');}
  try{

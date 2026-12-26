@@ -13,8 +13,8 @@ function fixture(){
  const keys=generateKeyPairSync('ed25519'),host='cluster-fixture.example.mongodb.net',origin='https://grs-pilot-fixture.onrender.com',now=Date.now(),activation=hex(),health=hex();
  const common={NODE_ENV:'production',GRS_PILOT_ORIGIN:origin,GRS_PILOT_ATLAS_HOST:host,GRS_PILOT_MARKER:hex(),GRS_PILOT_APPROVAL_ID:'FIXTURE-APPROVAL',GRS_PILOT_RELEASE_PUBLIC_KEY:keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')};
  const uri=user=>'mongodb+srv://'+user+':'+hex()+'@'+host+'/'+DATABASE+'?retryWrites=true&w=majority&tls=true&authSource=admin';
- const migrate={...common,GRS_CANONICAL_PILOT_MODE:'private-migrate',GRS_PILOT_MIGRATION_URI:uri(MIGRATOR),GRS_PILOT_MIGRATION_CONFIRMATION:'CREATE_EMPTY_PRIVATE_PILOT_V7'};
- const runtime={...common,GRS_CANONICAL_PILOT_MODE:'private-runtime',GRS_PILOT_APP_URI:uri(PRINCIPAL),GRS_PILOT_ACTIVATION_KEY:activation,GRS_PILOT_HEALTH_KEY:health,GRS_PILOT_TRUSTED_PROXY_IPS:'10.1.2.3',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_HEALTH_ONLY_V7',RENDER:'true',RENDER_EXTERNAL_URL:origin,PORT:'8080'};
+ const migrate={...common,GRS_CANONICAL_PILOT_MODE:'private-migrate',GRS_PILOT_MIGRATION_URI:uri(MIGRATOR),GRS_PILOT_MIGRATION_CONFIRMATION:'CREATE_EMPTY_PRIVATE_PILOT_V8'};
+ const runtime={...common,GRS_CANONICAL_PILOT_MODE:'private-runtime',GRS_PILOT_APP_URI:uri(PRINCIPAL),GRS_PILOT_ACTIVATION_KEY:activation,GRS_PILOT_HEALTH_KEY:health,GRS_PILOT_TRUSTED_PROXY_IPS:'10.1.2.3',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_HEALTH_ONLY_V8',RENDER:'true',RENDER_EXTERNAL_URL:origin,PORT:'8080'};
  return {keys,host,origin,now,activation,health,migrate,runtime};
 }
 function mockStore(){
@@ -54,10 +54,10 @@ test('actual private migration/runtime entrypoints order auth before marker/cata
  assert.equal(store.collections.size,Object.keys(CATALOG).length);assert(store.events.indexOf('auth:migration')<store.events.indexOf('catalog'));assert(store.events.indexOf('auth:migration')<store.events.indexOf('create:'+MARKER));
  const marker=store.collections.get(MARKER).rows[0];assert.equal(marker.syntheticOnly,false);assert.equal(marker._id,MARKER_ID);assert(!Object.hasOwn(marker,'certificate'));
  await assert.rejects(runPrivateMigration(f.migrate,'init',{connect,clock}),/refused/);
- const inspect=await runPrivateMigration({...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'INSPECT_PRIVATE_PILOT_V7'},'inspect',{connect,clock});assert.equal(inspect.catalogDigest,catalogDigest());
- const payload={purpose:'grs-private-pilot-release-v7',scope:SCOPE,approvalId:init.approvalId,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,activationDigest:activationDigest(f.activation),issuedAt:f.now,expiresAt:f.now+86400000};
+ const inspect=await runPrivateMigration({...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'INSPECT_PRIVATE_PILOT_V8'},'inspect',{connect,clock});assert.equal(inspect.catalogDigest,catalogDigest());
+ const payload={purpose:'grs-private-pilot-release-v8',scope:SCOPE,approvalId:init.approvalId,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,activationDigest:activationDigest(f.activation),issuedAt:f.now,expiresAt:f.now+86400000};
  const receipt={payload,signature:sign(null,payloadBytes(payload),f.keys.privateKey).toString('base64url')},encoded=Buffer.from(JSON.stringify(receipt)).toString('base64url');
- const certEnv={...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'CERTIFY_PRIVATE_HEALTH_ONLY_V7',GRS_PILOT_RELEASE_CERTIFICATE:encoded};
+ const certEnv={...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'CERTIFY_PRIVATE_HEALTH_ONLY_V8',GRS_PILOT_RELEASE_CERTIFICATE:encoded};
  const changed={...receipt,payload:{...payload,scope:'all-routes'}};await assert.rejects(runPrivateMigration({...certEnv,GRS_PILOT_RELEASE_CERTIFICATE:Buffer.from(JSON.stringify(changed)).toString('base64url')},'certify',{connect,clock}),/refused/);
  assert.equal(marker.state,'provisioned');
  const priorIndex=store.collections.get('pilot_accounts').indexes.pop();await assert.rejects(runPrivateMigration(certEnv,'certify',{connect,clock}),/refused/);store.collections.get('pilot_accounts').indexes.push(priorIndex);
@@ -82,7 +82,7 @@ test('actual private migration/runtime entrypoints order auth before marker/cata
  assert(!authorizeHealth(request({},'127.0.0.1'),config));
 });
 test('existing synthetic marker cannot be upgraded by real migration',async()=>{
- const f=fixture(),store=mockStore();store.collections.set(MARKER,{rows:[{_id:'canonical-pilot-v7',syntheticOnly:true}],indexes:[],options:{}});
+ const f=fixture(),store=mockStore();store.collections.set(MARKER,{rows:[{_id:'canonical-pilot-v8',syntheticOnly:true}],indexes:[],options:{}});
  await assert.rejects(runPrivateMigration(f.migrate,'init',{connect:store.connector('migration',f.host),clock:()=>f.now}),/refused/);
  assert.equal(store.collections.size,1);assert.equal(store.collections.get(MARKER).rows[0].syntheticOnly,true);assert(!store.events.some(e=>e.startsWith('create:')));
 });
@@ -95,15 +95,15 @@ test('separate reviewed provider boundary rechecks marker, authenticated role, s
  const {ENDPOINT}=require('../config/production-email-config');
  const f=fixture(),store=mockStore(),clock=()=>f.now,connect=store.connector('migration',f.host);
  const init=await runPrivateMigration(f.migrate,'init',{connect,clock});
- const release={purpose:'grs-private-pilot-release-v7',scope:SCOPE,approvalId:init.approvalId,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,activationDigest:activationDigest(f.activation),issuedAt:f.now,expiresAt:f.now+86400000};
- await runPrivateMigration({...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'CERTIFY_PRIVATE_HEALTH_ONLY_V7',GRS_PILOT_RELEASE_CERTIFICATE:Buffer.from(JSON.stringify({payload:release,signature:sign(null,payloadBytes(release),f.keys.privateKey).toString('base64url')})).toString('base64url')},'certify',{connect,clock});
+ const release={purpose:'grs-private-pilot-release-v8',scope:SCOPE,approvalId:init.approvalId,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,activationDigest:activationDigest(f.activation),issuedAt:f.now,expiresAt:f.now+86400000};
+ await runPrivateMigration({...f.migrate,GRS_PILOT_MIGRATION_CONFIRMATION:'CERTIFY_PRIVATE_HEALTH_ONLY_V8',GRS_PILOT_RELEASE_CERTIFICATE:Buffer.from(JSON.stringify({payload:release,signature:sign(null,payloadBytes(release),f.keys.privateKey).toString('base64url')})).toString('base64url')},'certify',{connect,clock});
  const pair=Object.fromEntries(Object.keys(PURPOSES).map(k=>[k,generateKeyPairSync('ed25519')])),keys=Object.fromEntries(Object.entries(pair).map(([k,v])=>[k,v.publicKey])),fp=k=>createHash('sha256').update(k.export({type:'spki',format:'der'})).digest('hex');
  const institution={_id:new ObjectId(),active:true,revision:3,disabledAt:null,createdAt:new Date(f.now),updatedAt:new Date(f.now)},signer={_id:new ObjectId(),institutionId:institution._id,purpose:'owner',active:true,revision:2,disabledAt:null,createdAt:new Date(f.now),updatedAt:new Date(f.now),fingerprint:fp(keys.registry),publicKey:keys.registry.export({type:'spki',format:'der'}).toString('base64url')};
  const domain='fixture-'+randomBytes(16).toString('hex')+'.org',recipient='receiver@'+domain;
  const reservationKey=randomBytes(32),rateRows=new Map();let wrongRole=false,wrongRegistry=false,wrongSigner=false,providerCalls=0,code=201,now=f.now;
  const rate={async insertOne(row){const id=row.keyHash+':'+row.windowStart.valueOf();if(rateRows.has(id))throw Object.assign(Error('duplicate'),{code:11000});rateRows.set(id,row);},async findOneAndUpdate(q){const row=rateRows.get(q.keyHash+':'+q.windowStart.valueOf());if(!row||row.hits>=q.hits.$lt)return null;row.hits++;return row;}};
  const runtimeConnect=async(...args)=>{const c=await store.connector('runtime',f.host)(...args),db=c.db,original=db.collection,originalCommand=db.command;db.command=async command=>{const result=await originalCommand(command);if(wrongRole)result.authInfo.authenticatedUserRoles[0].role='unexpected';return result;};db.collection=name=>name==='pilot_institutions'?{findOne:async q=>{assert(q._id.equals(institution._id));return wrongRegistry?{...institution,revision:4}:institution;}}:name==='pilot_school_signers'?{findOne:async q=>{assert(q.institutionId.equals(institution._id));return wrongSigner?{...signer,active:false}:signer;},countDocuments:async()=>1}:name==='pilot_rate_limits'?rate:original(name);return c;};
- const env={...f.runtime,GRS_CANONICAL_PILOT_MODE:'private-provider-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_PROVIDER_CANDIDATE_V7'};
+ const env={...f.runtime,GRS_CANONICAL_PILOT_MODE:'private-provider-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_PROVIDER_CANDIDATE_V8'};
  assert.throws(()=>readPrivatePilotConfig(env,'runtime'),/refused/);
  function review(policy){
   const proposal={scope:IDENTITY_SCOPE,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,approvalId:init.approvalId,registryDigest:providerRegistryDigest(institution,signer),providerDigest:providerPolicyDigest(policy),privacyDigest:hex(),issuedAt:f.now,expiresAt:f.now+600000};

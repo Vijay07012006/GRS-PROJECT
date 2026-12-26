@@ -36,15 +36,17 @@ function clearSession(res){res.clearCookie(COOKIE.session,options(true));res.cle
 // Loopback HTTP transport is a test boundary; cookies remain Secure and no
 // production cleartext listener is enabled. Future production mount must use
 // exact TLS origin, independently reviewed proxy policy and auth config.
-function createCanonicalPilotHttp({core,origin}={}){
- const target=originContract(origin);
+function createCanonicalPilotHttp({core,origin,previewContext,connection}={}){
+ const preview=previewContext!==undefined;
+ const previewGuard=preview?require('./hosted-preview-context'):null;
+ let target;if(preview){if(!previewGuard.isHostedPreviewContext(previewContext,connection))throw denied();try{target=new URL(origin);if(target.origin!==origin||target.protocol!=='https:'||!require('../config/hosted-preview-config').PREVIEW_HOST.test(target.hostname)||target.port)throw denied();}catch{throw denied();}}else target=originContract(origin);
  if(!core||['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].some(k=>typeof core[k]!=='function'))throw denied();
  if(core.passkeys&&core.passkeyOrigin!==origin)throw denied();
  const app=express();app.disable('x-powered-by');app.set('trust proxy',false);
- app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'none'"],formAction:["'none'"]}},strictTransportSecurity:false}));
- app.use((req,res,next)=>{
+ app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'none'"],formAction:["'none'"]}},strictTransportSecurity:preview}));
+ app.use(async(req,res,next)=>{
   res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
-  if(!['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||req.get('host')!==target.host||
+  if(preview){try{const checked=await previewGuard.assertHostedPreviewContext(previewContext,connection);if(checked.origin!==origin||!previewGuard.authorizeHostedPreviewIngress(previewContext,connection,req)||!previewGuard.verifyHostedPreviewGate(previewContext,connection,'access',req.get('cookie')))throw denied();}catch{return res.status(403).json({error:'REQUEST_REFUSED'});}}else if(!['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||req.get('host')!==target.host||
    req.get('forwarded')||req.get('x-forwarded-host')||req.get('x-forwarded-proto')||req.get('x-forwarded-for')||req.get('x-forwarded-port')||req.get('x-real-ip'))return res.status(403).json({error:'REQUEST_REFUSED'});
   const originHeader=req.get('origin'),site=req.get('sec-fetch-site');
   const ownerAsset=core.ownerMailbox&&req.method==='GET'&&['/owner','/owner.js','/owner.css','/owner-qr.js'].includes(req.path);
@@ -58,7 +60,7 @@ function createCanonicalPilotHttp({core,origin}={}){
  });
  const standardBody=express.json({limit:'8kb',strict:true}),passkeyBody=express.json({limit:'64kb',strict:true});
  app.use((req,res,next)=>(req.path.startsWith('/api/pilot/passkeys/')?passkeyBody:standardBody)(req,res,next));
- const limit=(max,windowMs)=>rateLimit({windowMs,limit:max,keyGenerator:()=> 'loopback-source',standardHeaders:'draft-8',legacyHeaders:false,passOnStoreError:false,message:{error:'THROTTLED'}});
+ const limit=(max,windowMs)=>rateLimit({windowMs,limit:max,keyGenerator:()=>preview?'private-preview-source':'loopback-source',standardHeaders:'draft-8',legacyHeaders:false,passOnStoreError:false,message:{error:'THROTTLED'}});
  app.use('/api/pilot',limit(150,60000));app.use('/api/pilot/passkeys',limit(50,15*60000));app.use(['/api/pilot/owner/prepare','/api/pilot/owner/complete','/api/pilot/owner/mailbox/start','/api/pilot/owner/mailbox/verify','/api/pilot/login','/api/pilot/revoke-all'],limit(50,15*60000));
  const reject=(res,e)=>res.status(e?.code==='THROTTLED'?429:e?.code==='REQUEST_REFUSED'?403:401).json({error:e?.code==='THROTTLED'?'THROTTLED':e?.code==='REQUEST_REFUSED'?'REQUEST_REFUSED':'AUTH_UNAVAILABLE'});
  const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){reject(res,e);}};
@@ -103,6 +105,16 @@ function createCanonicalPilotHttp({core,origin}={}){
  }
  if(core.memberships){app.use('/api/pilot/memberships',limit(80,15*60000));require('./canonical-membership-http').attachCanonicalMembershipHttp(app,{memberships:core.memberships,wrap,sessionToken,csrfToken,denied});}
  if(core.accountProvisioning){app.use('/api/pilot/account',limit(30,15*60000));require('./canonical-account-http').attachCanonicalAccountHttp(app,{account:core.accountProvisioning,COOKIE,cookieValue,options,wrap,denied});}
+ if(core.grievances){app.use('/api/pilot/grievances',limit(80,15*60000));require('./canonical-grievance-http').attachCanonicalGrievanceHttp(app,{grievances:core.grievances,wrap,sessionToken,csrfToken,denied});}
+ if(core.accountSecurity){const security=core.accountSecurity;app.use('/api/pilot/security',limit(30,15*60000));
+  app.post('/api/pilot/security/email/start',wrap(async(req,res)=>res.status(201).json(await security.start(sessionToken(req),csrfToken(req),req.body))));
+  app.post('/api/pilot/security/email/verify',wrap(async(req,res)=>res.json(await security.verify(sessionToken(req),csrfToken(req),req.body))));
+  app.post('/api/pilot/security/email/revoke',wrap(async(req,res)=>res.json(await security.revoke(sessionToken(req),csrfToken(req),req.body))));
+  app.post('/api/pilot/security/email/status',wrap(async(req,res)=>{csrfToken(req);res.json(await security.status(sessionToken(req),req.body));}));
+  app.post('/api/pilot/security/email/commit',wrap(async(req,res)=>{const result=await security.commit(sessionToken(req),csrfToken(req),req.body);clearSession(res);res.json(result);}));
+  app.post('/api/pilot/security/password/change',wrap(async(req,res)=>{const result=await security.changePassword(sessionToken(req),csrfToken(req),req.body);clearSession(res);res.json(result);}));
+  app.get('/api/pilot/security/recovery-policy',wrap(async(req,res)=>{await core.currentSession(sessionToken(req));res.json(security.recoveryPolicy());}));
+ }
  app.get('/api/pilot/session',wrap(async(req,res)=>{res.json(await core.currentSession(sessionToken(req)));}));
  app.get('/api/pilot/context/:institutionId',wrap(async(req,res)=>{res.json(await core.ownerContext(sessionToken(req),req.params.institutionId));}));
  app.post('/api/pilot/logout',wrap(async(req,res)=>{

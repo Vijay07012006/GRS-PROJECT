@@ -15,9 +15,9 @@ test('capture is branded and refuses real addresses or owner purpose',async()=>{
  const m={email:'student@example.invalid',purpose:'student-account',otp:'012345',requestId:randomBytes(32).toString('base64url'),expiresAt:1};
  assert.equal((await d.send(m)).status,'accepted');assert.equal((await d.send({...m,email:'student@example.org'})).status,'rejected');assert.equal((await d.send({...m,purpose:'owner'})).status,'rejected');assert.equal(messages.length,1);
 });
-test('v7 catalog durable unique approval and strict lifecycle, runtime no deletion',()=>{
+test('v8 catalog durable unique approval and strict lifecycle, runtime no deletion',()=>{
  const indexes=CATALOG.pilot_account_provisioning;
  assert.deepEqual(indexes.map(x=>x.key),[{approvalId:1},{handleDigest:1},{expiresAt:1}]);assert.equal(indexes[0].unique,true);assert.equal(indexes[2].expireAfterSeconds,0);
  assert.deepEqual(runtimeActions('pilot_account_provisioning'),['find','insert','update']);
- const schema=validatorFor('pilot_account_provisioning');assert.equal(schema.$jsonSchema.additionalProperties,false);assert.equal(schema.$or.length,4);assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[7]);
+ const schema=validatorFor('pilot_account_provisioning');assert.equal(schema.$jsonSchema.additionalProperties,false);assert.equal(schema.$or.length,4);assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[8]);
 });

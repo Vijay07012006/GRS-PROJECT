@@ -20,5 +20,5 @@ test('registry strict catalog forbids duplicate active purpose, historical key r
  assert.equal(validatorFor('pilot_institutions').$or.length,2);
  assert.equal(validatorFor('pilot_departments').$or.length,2);
  assert.equal(validatorFor('pilot_school_signers').$or.length,2);
- assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[7]);
+ assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[8]);
 });

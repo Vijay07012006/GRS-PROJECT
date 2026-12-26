@@ -62,11 +62,12 @@ jobs:
       - run: npm run test:integration --prefix server
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
-      - name: Build both production and fictional static UI
+      - name: Build production, fictional, and private preview UI
         run: |
           npm ci --prefix client --no-fund --no-audit
           npm run build --prefix client
           npm run build:demo --prefix client
+          cd client && npx --no-install vite build --config vite.preview.config.js
       - name: Install locked Chromium test browser
         run: cd server && npx --no-install playwright install --with-deps chromium
       - name: Isolated browser workflow verification

@@ -3,6 +3,7 @@ const webauthn=require('@simplewebauthn/server');
 const {createHmac}=require('node:crypto');
 const {exact,syntheticKey}=require('./policy');
 const {TTL,MAX_CREDENTIALS,countOK,url64,challengeOK,labelOK,credentialResponse}=require('./passkey-policy');
+const {invalidateIdentityProofs}=require('./production-account-security');
 const algorithms=[-7,-257];
 function passkeyOrigin(origin){
  let u;try{u=new URL(origin);}catch{throw Error('Passkey origin refused');}
@@ -18,8 +19,14 @@ function safeResponse(response,registration){
 }
 // Internal reusable canonical passkey repository adapter. Only the guarded
 // auth core can construct it with its private session/transaction functions.
-function createPilotPasskeys({origin,material,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code}){
- const rp=passkeyOrigin(origin),key=Buffer.from(material);
+function createPilotPasskeys({origin,previewContext,connection,hostedOrigin,material,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code}){
+ let rp;
+ if(previewContext!==undefined){
+  const {isHostedPreviewContext}=require('./hosted-preview-context'),u=new URL(origin);
+  if(!isHostedPreviewContext(previewContext,connection,origin)||origin!==hostedOrigin||u.origin!==origin||u.protocol!=='https:'||u.port||u.username||u.password||!/^grs-canonical-preview(?:-[a-z0-9]+)*\.onrender\.com$/.test(u.hostname))throw Error('Passkey origin refused');
+  rp=Object.freeze({origin,rpID:u.hostname});
+ }else rp=passkeyOrigin(origin);
+ const key=Buffer.from(material);
  const hash=(purpose,value)=>createHmac('sha256',key).update('grs:pilot-passkey:v3:'+purpose+':'+value).digest('hex');
  const challengeRows=()=>collection('passkey_challenges'),passkeys=()=>collection('passkeys');
  const unavailable=()=>deny();
@@ -120,7 +127,7 @@ function createPilotPasskeys({origin,material,collection,ready,time,txn,session,
    const result=await passkeys().updateOne({identityId:a._id,credentialId:body.credentialId,active:true,revokedAt:null},{$set:{active:false,revokedAt:new Date(now)},$inc:{revision:1}},{session:s});
    if(result.modifiedCount!==1)unavailable();
    const changed=await collection('accounts').updateOne({_id:a._id,sessionVersion:a.sessionVersion,disabled:false},{$inc:{sessionVersion:1},$set:{updatedAt:new Date(now)}},{session:s});if(changed.modifiedCount!==1)unavailable();
-   await collection('sessions').updateMany({identityId:a._id,revokedAt:null},{$set:{revokedAt:new Date(now)}},{session:s});
+   await invalidateIdentityProofs(collection,s,a._id,now);
    await audit(s,'passkey_revoked','success',now,a._id,null,a._id);return {status:'revoked'};
   });
  }

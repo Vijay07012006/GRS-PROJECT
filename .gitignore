@@ -28,3 +28,4 @@ deploy.md
 *.pfx
 
 client/dist-demo/
+client/dist-preview/

@@ -48,14 +48,14 @@ module.exports={openPrivateRuntime,authorizeHealth};
 // must bind reviewer public keys, proposal and exact provider policy.
 const {createHash,createPublicKey,verify}=require('node:crypto');
 const {proposalDigest,verifyIdentityReadiness}=require('./private-pilot-identity-readiness');
-const PROVIDER_GATES=new WeakMap(),PROVIDER_SCOPE='private-identity-provider-v7';
+const PROVIDER_GATES=new WeakMap(),PROVIDER_SCOPE='private-identity-provider-v8';
 const keyDigest=k=>createHash('sha256').update(k.export({type:'spki',format:'der'})).digest('hex');
-const reservationDigest=k=>createHash('sha256').update('grs:private-provider-reservation-key:v7:').update(k).digest('hex');
+const reservationDigest=k=>createHash('sha256').update('grs:private-provider-reservation-key:v8:').update(k).digest('hex');
 const validHex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 function providerReleaseBytes(p){
  if(!exact(p,['scope','proposalDigest','registryKeyDigest','providerKeyDigest','securityKeyDigest','reservationKeyDigest','issuedAt','expiresAt'])||p.scope!==PROVIDER_SCOPE||![p.proposalDigest,p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest,p.reservationKeyDigest].every(validHex)||!Number.isSafeInteger(p.issuedAt)||!Number.isSafeInteger(p.expiresAt)||p.issuedAt<0||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>86400000)refuse();
- return Buffer.from(JSON.stringify(['grs:private-identity-provider-release:v7',p.scope,p.proposalDigest,p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest,p.reservationKeyDigest,p.issuedAt,p.expiresAt]),'utf8');
+ return Buffer.from(JSON.stringify(['grs:private-identity-provider-release:v8',p.scope,p.proposalDigest,p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest,p.reservationKeyDigest,p.issuedAt,p.expiresAt]),'utf8');
 }
 function assertProviderRelease(approval,config,proposal,keys,reservationKey,now){
  if(!exact(approval,['payload','signature'])||typeof approval.signature!=='string'||! /^[A-Za-z0-9_-]{86}$/.test(approval.signature))refuse();
@@ -66,8 +66,8 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
  // Strict dedicated invocation; never accepted by health-only/legacy startup.
  // Separate reviewed operational process must load the signed receipts and
  // private key from trusted files/secret manager, never from HTTP input.
- if(env?.GRS_CANONICAL_PILOT_MODE!=='private-provider-candidate'||env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_PROVIDER_CANDIDATE_V7'||!Buffer.isBuffer(reservationKey)||reservationKey.length!==32||typeof clock!=='function')refuse();
- const config=readPrivatePilotConfig({...env,GRS_CANONICAL_PILOT_MODE:'private-runtime',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_HEALTH_ONLY_V7'},'runtime');
+ if(env?.GRS_CANONICAL_PILOT_MODE!=='private-provider-candidate'||env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_PROVIDER_CANDIDATE_V8'||!Buffer.isBuffer(reservationKey)||reservationKey.length!==32||typeof clock!=='function')refuse();
+ const config=readPrivatePilotConfig({...env,GRS_CANONICAL_PILOT_MODE:'private-runtime',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_HEALTH_ONLY_V8'},'runtime');
  if([config.activationKey,config.healthKey,config.marker].includes(reservationKey.toString('hex')))refuse();
  const {providerPolicyDigest}=require('../notifications/canonical-brevo-live'),digest=providerPolicyDigest(policy);
  if(proposal?.providerDigest!==digest)refuse();
@@ -103,7 +103,7 @@ module.exports={...module.exports,openIdentityProviderBoundary,assertPrivateIden
 
 function providerRegistryDigest(institution,signer){
  if(!institution||!signer||institution.active!==true||signer.active!==true||signer.purpose!=='owner'||String(signer.institutionId)!==String(institution._id)||! /^[a-f0-9]{24}$/.test(String(institution._id))||! /^[a-f0-9]{24}$/.test(String(signer._id))||!Number.isSafeInteger(institution.revision)||institution.revision<0||!Number.isSafeInteger(signer.revision)||signer.revision<0||!validHex(signer.fingerprint))refuse();
- return createHash('sha256').update(JSON.stringify(['grs:private-provider-registry:v7',String(institution._id),institution.revision,String(signer._id),signer.revision,signer.fingerprint])).digest('hex');
+ return createHash('sha256').update(JSON.stringify(['grs:private-provider-registry:v8',String(institution._id),institution.revision,String(signer._id),signer.revision,signer.fingerprint])).digest('hex');
 }
 async function assertProviderRegistry(db,policy,key,proposal,now){
  const {Types:{ObjectId}}=require('mongoose'),institutionId=new ObjectId(policy.institutionId),fingerprint=keyDigest(key),encoded=key.export({type:'spki',format:'der'}).toString('base64url');

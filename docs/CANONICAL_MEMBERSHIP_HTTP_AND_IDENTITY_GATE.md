@@ -1,6 +1,6 @@
-# Canonical v7 membership and non-owner HTTP
+# Canonical v8 membership and non-owner HTTP
 
-Status: actual private disposable API against migrated v7 collections; no real identity route mount. The private production migration and health-only runtime now use version 7 and the exact merged catalog digest. Older v6 and synthetic markers cannot be reused. Existing passkey, mailbox owner UI, legacy and staging paths remain unchanged.
+Status: actual private disposable API against migrated v8 collections; no real identity route mount. The private production migration and health-only runtime now use version 8 and the exact merged catalog digest. Older v7 and synthetic markers cannot be reused. Existing passkey, mailbox owner UI, legacy and staging paths remain unchanged.
 
 ## Functional disposable API
 
@@ -16,7 +16,7 @@ GET /memberships/context/:institutionId/:kind (staff/student) derives active acc
 
 ## Identity-ready evidence, not activation
 
-Private health-only certificate authorizes only protected health. Separate private-pilot-identity-readiness verifier defines exact private-identity-pilot-v7 proposal bound to final catalog, target binding, exact origin, school approval and registry/provider/privacy evidence digests. Three distinct independently governed Ed25519 reviewer keys must sign fixed purpose receipts: verified school registry/records officer; reviewed live verified provider sender/delivery policy (sandbox validation is not proof); independent privacy/security approval. Exact purpose, proposal, record and expiry binding. Wrong scope, anchor, cross-key, missing, expired and tampered evidence refuses. Even valid review evidence returns activationApproved:false: actual registry, verified live provider, reviewed real identity/auth/recovery and separate real route mount remain required. Health-only runtime refuses identity-ready mode; no arbitrary route injection.
+Private health-only certificate authorizes only protected health. Separate private-pilot-identity-readiness verifier defines exact private-identity-pilot-v8 proposal bound to final catalog, target binding, exact origin, school approval and registry/provider/privacy evidence digests. Three distinct independently governed Ed25519 reviewer keys must sign fixed purpose receipts: verified school registry/records officer; reviewed live verified provider sender/delivery policy (sandbox validation is not proof); independent privacy/security approval. Exact purpose, proposal, record and expiry binding. Wrong scope, anchor, cross-key, missing, expired and tampered evidence refuses. Even valid review evidence returns activationApproved:false: actual registry, verified live provider, reviewed real identity/auth/recovery and separate real route mount remain required. Health-only runtime refuses identity-ready mode; no arbitrary route injection.
 
 ## Verification and next manual checkpoint
 
@@ -24,4 +24,4 @@ Actual Mongo HTTP integration provisions staff/student without roles, logs in th
 
 Only after real identity route integration is reviewed should the institution authorize registry/department records and independent registrar/records officers, verified live sender/provider key in private secret manager, guardian/recovery/privacy/retention, actual authenticated least-privilege database, backup/restore, HTTPS origin/verified proxy and separate identity-scope certificate. No manual user credentials or paid resource required now.
 
-The separate v7 provider-candidate constructor now verifies the actual observed institution/current owner-purpose signer and exact distinct signed live/sandbox owner delivery policy. It is deliberately not mounted and cannot grant general identity activation. See [private pilot runtime and migration](PRIVATE_PILOT_RUNTIME_AND_MIGRATION.md) for exact future input contract and remaining real owner mailbox/session route work. Current synthetic staff/student services and browser use mock delivery only; the live candidate does not accept them as transport or possession evidence.
+The separate v8 provider-candidate constructor now verifies the actual observed institution/current owner-purpose signer and exact distinct signed live/sandbox owner delivery policy. It is deliberately not mounted and cannot grant general identity activation. See [private pilot runtime and migration](PRIVATE_PILOT_RUNTIME_AND_MIGRATION.md) for exact future input contract and remaining real owner mailbox/session route work. Current synthetic staff/student services and browser use mock delivery only; the live candidate does not accept them as transport or possession evidence.
