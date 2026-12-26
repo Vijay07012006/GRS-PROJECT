@@ -78,21 +78,25 @@ async function verifiedCookies(ui){
  assert(cookies.every(c=>!c.name.startsWith('__Host-grs_pilot_')&&!c.name.startsWith('__Host-grs_preview_')));
  assert.equal(await ui.page.evaluate(()=>localStorage.length+sessionStorage.length),0);
 }
-async function gateLogout(env,ui){
+async function gateLogout(env,ui,actor,stage){
+ stage('gate logout current active session');const before=await env.sessionEvidence(actor.identityId);assert.equal(before.active,1);
  await env.waitBudget();
- const responsePromise=ui.page.waitForResponse(r=>r.url()===env.origin+'/access/logout'&&r.request().method()==='POST');
+ stage('gate logout browser opaque redirect');
  const result=await ui.page.evaluate(async()=>{
   const key='__Host-grs_edge_csrf=',matches=document.cookie.split(';').map(v=>v.trim()).filter(v=>v.startsWith(key));
   if(matches.length!==1)throw Error('FIXTURE_REFUSED');
   const r=await fetch('/access/logout',{method:'POST',headers:{'Content-Type':'application/json','X-GRS-Pilot':'1','X-GRS-CSRF':matches[0].slice(key.length)},credentials:'same-origin',cache:'no-store',redirect:'manual',body:'{}'});
   return r.type;
  });
- assert.equal(result,'opaqueredirect');const response=await responsePromise;assert.equal(response.status(),303);assert.equal((await response.request().allHeaders()).origin,env.origin);
- const names=(await response.headersArray()).filter(x=>x.name.toLowerCase()==='set-cookie').map(x=>x.value.split('=')[0]).sort();
+ assert.equal(result,'opaqueredirect');
+ stage('gate logout actual signed response status and origin');const evidence=env.takeLogoutEvidence();
+ assert.equal(evidence.status,303);assert.equal(evidence.locationMatches,true);assert.equal(evidence.originMatches,true);assert.equal(evidence.pilotPresent,true);assert.equal(evidence.csrfPresent,true);assert.equal(evidence.sessionPresent,true);
+ stage('gate logout actual eight deletion header names and flags');
  const expected=['access','operator','session','csrf','ceremony','ceremony_csrf','account','account_csrf'].map(x=>'__Host-grs_edge_'+x).sort();
- assert.deepEqual(names,expected);
- assert(!(await ui.context.cookies()).some(c=>expected.includes(c.name)));
- denied(await env.call(ui.page,p+'/session'));
+ assert.equal(evidence.cookieCount,8);assert.equal(evidence.exactDeletionLines,true);assert.deepEqual(evidence.names,expected);
+ stage('gate logout browser cookie jar cleared');assert(!(await ui.context.cookies()).some(c=>expected.includes(c.name)));
+ stage('gate logout server-side session revoked');const after=await env.sessionEvidence(actor.identityId);assert.equal(after.active,0);assert.equal(after.revoked,before.revoked+1);
+ stage('gate logout subsequent session denied');denied(await env.call(ui.page,p+'/session'));assert.equal(env.metrics().gateLogoutCount,1);
 }
 async function flow(run){
  let env,stage='startup';const actors=[];
@@ -114,7 +118,7 @@ test('guarded full edge owner/password/TOTP/passkey registration, login, revoke 
   assert.equal(good(await env.call(ui.page,p+'/context/'+ctx.institutionId)).role,'InstitutionAdmin');
   stage('passkey revoke');good(await env.call(ui.page,p+'/passkeys/revoke',{credentialId:credential.id,password:owner.password,authenticatorCode:await fresh(env,owner)}));assert(!(await ui.context.cookies()).some(c=>c.name==='__Host-grs_edge_session'));
   const next=good(await env.call(ui.page,p+'/passkeys/login/options',{email:owner.email})),revoked=await webAuthn(ui.page,next.options,false);denied(await env.call(ui.page,p+'/passkeys/login/verify',{email:owner.email,response:revoked}));
-  stage('password login and current-session gate logout');await login(env,ui,owner);await verifiedCookies(ui);await gateLogout(env,ui);
+  stage('password login after passkey revoke');await login(env,ui,owner);stage('password login restored edge cookies');await verifiedCookies(ui);await gateLogout(env,ui,owner,stage);
  }finally{await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});await cdp.detach();}
 }));
 test('guarded full edge onboarding, student grievance lifecycle, role and wrong-scope denial',{timeout:1200000},async()=>flow(async(env,actors,stage)=>{

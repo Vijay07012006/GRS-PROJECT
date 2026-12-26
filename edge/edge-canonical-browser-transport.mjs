@@ -15,6 +15,20 @@ const require=createRequire(new URL('../server/package.json',import.meta.url));
 const listen=server=>new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
 const stop=async server=>{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const logoutNames=Object.freeze(['access','operator','session','csrf','ceremony','ceremony_csrf','account','account_csrf'].map(x=>'__Host-grs_edge_'+x));
+const logoutDeleteLines=Object.freeze(logoutNames.map(name=>name+'=; Max-Age=0; Path=/'+(name.endsWith('_csrf')?'':'; HttpOnly')+'; Secure; SameSite=Strict'));
+// Only fixed names, booleans and counts escape this review-only observer.
+// Do not retain or expose raw response cookie, request cookie or CSRF values.
+export function redactedLogoutObservation(status,location,requestHeaders,cookieLines,externalOrigin){
+ const lines=Array.isArray(cookieLines)?cookieLines:[];
+ const matched=logoutDeleteLines.filter(line=>lines.includes(line));
+ const cookie=typeof requestHeaders.cookie==='string'?requestHeaders.cookie:'';
+ return Object.freeze({status,locationMatches:location==='/access',originMatches:requestHeaders.origin===externalOrigin,
+  pilotPresent:requestHeaders['x-grs-pilot']==='1',csrfPresent:typeof requestHeaders['x-grs-csrf']==='string'&&/^[A-Za-z0-9_-]{43}$/.test(requestHeaders['x-grs-csrf']),
+  sessionPresent:cookie.split(';').some(v=>v.trim().startsWith('__Host-grs_edge_session=')),cookieCount:lines.length,
+  exactDeletionLines:lines.length===logoutDeleteLines.length&&matched.length===logoutDeleteLines.length,
+  names:Object.freeze(matched.map(line=>line.split('=')[0]).sort())});
+}
 const AUTH_HEADERS=Object.freeze({xGrsPilotOrEmpty:['x-grs-pilot',null],xGrsPreviewOperatorOrEmpty:['x-grs-preview-operator',null],xGrsCsrfOrEmpty:['x-grs-csrf','__Host-grs_edge_csrf'],xGrsCeremonyCsrfOrEmpty:['x-grs-ceremony-csrf','__Host-grs_edge_ceremony_csrf'],xGrsAccountCsrfOrEmpty:['x-grs-account-csrf','__Host-grs_edge_account_csrf']});
 export function browserHeaderPlan(method,target){
  const route=edgeRouteRule(method,target,[]);
@@ -48,7 +62,7 @@ export async function openCanonicalEdgeBrowser(){
  const {createEdgePreviewRuntime}=require('./identity/edge-preview-runtime');
  const {chromium}=require('playwright');
  const fixture=await openDisposableEdgePreviewContext();let runtime,origin,outer,proxy,browser,tls;const sockets=new Set(),contexts=[],budget=pace();
- let external=0,pageErrors=0,originCalls=0,closed=false;
+ let external=0,pageErrors=0,originCalls=0,closed=false,gateLogoutCount=0,logoutEvidence,logoutTaken=false;
  async function close(){
   if(closed)return;closed=true;let failures=0;
   const attempt=async fn=>{try{await fn();}catch{failures++;}};
@@ -77,7 +91,14 @@ export async function openCanonicalEdgeBrowser(){
     try{edgeRouteRule(req.method,req.url,runtime.assetPaths);await budget.take(req.url.startsWith('/preview-assets/')?'asset':'general');}catch{}
     const response=await handler(new Request(policy.externalOrigin+req.url,{method:req.method,headers:h,...(req.method==='POST'&&bytes.length?{body:bytes}:{})}),{access:{aud:fixture.fixtureAccessAudience,getIdentity:async()=>({email:'browser-ci@example.invalid',user_uuid:'synthetic-browser-ci'})}});
     res.statusCode=response.status;for(const [name,value] of response.headers)if(name!=='set-cookie')res.setHeader(name,value);
-    const cookies=response.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies);res.end(Buffer.from(await response.arrayBuffer()));
+    const cookies=response.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies);
+    // Chromium Fetch manual redirect intentionally exposes opaque response;
+    // Playwright may not emit its redirect response event. Observe actual
+    // B1 response applied to the owned TLS socket, never fabricate status.
+    if(req.url==='/access/logout'&&req.method==='POST'){
+     gateLogoutCount++;if(gateLogoutCount===1)logoutEvidence=redactedLogoutObservation(response.status,response.headers.get('location'),req.headers,res.getHeader('Set-Cookie'),policy.externalOrigin);
+    }
+    res.end(Buffer.from(await response.arrayBuffer()));
    }catch{res.statusCode=403;res.end('UNAVAILABLE');}
   });await listen(outer);
   proxy=http.createServer((_req,res)=>{res.statusCode=403;res.end();});
@@ -116,6 +137,14 @@ export async function openCanonicalEdgeBrowser(){
    const [post]=await Promise.all([page.waitForResponse(r=>r.url()===policy.externalOrigin+'/operator'&&r.request().method()==='POST'),page.getByRole('button',{name:'Continue'}).click()]);assert.equal(post.status(),303);assert.equal((await post.request().allHeaders()).origin,policy.externalOrigin);
    await page.getByRole('heading',{name:'Synthetic operator'}).waitFor();return page;
   }
-  return {origin:policy.externalOrigin,openPage,operator,call,waitBudget:budget.beforeApi,metrics:()=>({external,pageErrors,originCalls}),close};
+  function takeLogoutEvidence(){if(logoutTaken||gateLogoutCount!==1||!logoutEvidence)throw Error('FIXTURE_LOGOUT_EVIDENCE_REFUSED');logoutTaken=true;const result=logoutEvidence;logoutEvidence=undefined;return result;}
+  async function sessionEvidence(identityId){
+   if(typeof identityId!=='string'||! /^[a-f0-9]{24}$/.test(identityId))throw Error('FIXTURE_SESSION_EVIDENCE_REFUSED');
+   // Read-only counts inside exact D1 disposable namespace; never read
+   // token/CSRF digests, session identifiers, account records or real data.
+   const id=new (require('mongoose').Types.ObjectId)(identityId),table=fixture.connection.db.collection('pilot_sessions');
+   return {active:await table.countDocuments({identityId:id,revokedAt:null}),revoked:await table.countDocuments({identityId:id,revokedAt:{$type:'date'}})};
+  }
+  return {origin:policy.externalOrigin,openPage,operator,call,waitBudget:budget.beforeApi,takeLogoutEvidence,sessionEvidence,metrics:()=>({external,pageErrors,originCalls,gateLogoutCount}),close};
  }catch(e){await close();throw e;}
 }

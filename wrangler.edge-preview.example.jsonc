@@ -1,0 +1,25 @@
+{
+  // Inert review template. Not recognized as the default Wrangler file.
+  // Do not deploy until reviewed explicit release approval and Access setup.
+  "name": "grs-canonical-edge-preview",
+  "main": "edge/edge-worker-entrypoint.mjs",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "GRS_WORKER_MODE": "private-synthetic-edge-v1",
+    "GRS_EDGE_EXTERNAL_ORIGIN": "",
+    "GRS_EDGE_BACKEND_ORIGIN": "",
+    "GRS_EDGE_PUBLIC_SPKI": "",
+    "GRS_EDGE_KEY_ID": "",
+    "GRS_EDGE_AUDIENCE_DIGEST": "",
+    "GRS_EDGE_SUBJECT_ALIAS": ""
+  },
+  "secrets": { "required": [
+    "GRS_WORKER_ACCESS_AUDIENCE",
+    "GRS_WORKER_APPROVED_EMAIL",
+    "GRS_WORKER_APPROVED_USER_UUID",
+    "GRS_WORKER_SIGNING_PKCS8"
+  ] }
+}
