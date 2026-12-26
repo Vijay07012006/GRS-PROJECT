@@ -4,9 +4,10 @@ const {randomBytes,createHash}=require('node:crypto'),{spawnSync}=require('node:
 const {DATABASE,PRINCIPAL,MIGRATOR,reservedUri,assertLegacyRuntimeNotPilot}=require('../config/production-reservation');
 const {preflight,CATALOG,runtimeActions}=require('../config/production-preflight');
 const hex=()=>randomBytes(32).toString('hex');
+const mockUri=(scheme,user,host,database,query='')=>scheme+'://'+encodeURIComponent(user)+':'+hex()+'@'+host+'/'+database+query;
 function fixture(){
  const host='cluster-fixture.example.mongodb.net';
- const env={NODE_ENV:'production',GRS_CANONICAL_PILOT_MODE:'preflight',GRS_PILOT_ORIGIN:'https://grs-pilot-fixture.onrender.com',GRS_PILOT_ATLAS_HOST:host,GRS_PILOT_APP_URI:'mongodb+srv://'+PRINCIPAL+':'+hex()+'@'+host+'/'+DATABASE+'?retryWrites=true&w=majority',
+ const env={NODE_ENV:'production',GRS_CANONICAL_PILOT_MODE:'preflight',GRS_PILOT_ORIGIN:'https://grs-pilot-fixture.onrender.com',GRS_PILOT_ATLAS_HOST:host,GRS_PILOT_APP_URI:mockUri('mongodb+srv',PRINCIPAL,host,DATABASE,'?retryWrites=true&w=majority'),
  GRS_PILOT_SESSION_KEY:hex(),GRS_PILOT_MFA_KEY:hex(),GRS_PILOT_EMAIL_PROOF_KEY:hex(),GRS_PILOT_RATE_KEY:hex(),GRS_PILOT_MARKER:hex()};
  const manifest={database:DATABASE,principal:PRINCIPAL,migrationPrincipal:MIGRATOR,schemaVersion:1,markerDigest:createHash('sha256').update('grs:pilot:preflight:v1:'+env.GRS_PILOT_MARKER).digest('hex'),state:'planned',
  collections:Object.fromEntries(Object.entries(CATALOG).map(([n,indexes])=>[n,{indexes:structuredClone(indexes),validatorMode:'strict-error'}])),
@@ -33,15 +34,15 @@ test('reject mixed modes, unrelated credentials, origin, host, options, privileg
 });
 test('legacy runtime rejects reserved database, principal, origin, unknown mode and prefixed settings',()=>{
  const {env}=fixture();
- for(const input of [env.GRS_PILOT_APP_URI,'mongodb://other:fixture@a.example,b.example/'+DATABASE,'mongodb://other:fixture@127.0.0.1/'+DATABASE.toUpperCase(),'mongodb://other:fixture@127.0.0.1/%67rs_production_pilot','mongodb://'+MIGRATOR+':fixture@127.0.0.1/other','mongodb://other:fixture@127.0.0.1/other?dbName='+DATABASE]){
+ for(const input of [env.GRS_PILOT_APP_URI,'mongodb://a.example.invalid,b.example.invalid/'+DATABASE,'mongodb://127.0.0.1/'+DATABASE.toUpperCase(),'mongodb://127.0.0.1/%67rs_production_pilot',mockUri('mongodb',MIGRATOR,'127.0.0.1','other'),'mongodb://127.0.0.1/other?dbName='+DATABASE]){
   assert(reservedUri(input));assert.throws(()=>assertLegacyRuntimeNotPilot({MONGO_URI:input}),/not enabled/);
  }
  for(const x of [{GRS_CANONICAL_PILOT_MODE:'enabled'},{GRS_PILOT_APP_URI:'x'},{FRONTEND_URL:env.GRS_PILOT_ORIGIN},{RENDER_EXTERNAL_URL:env.GRS_PILOT_ORIGIN}]){
   assert.throws(()=>assertLegacyRuntimeNotPilot(x),/not enabled/);
  }
  assert.doesNotThrow(()=>assertLegacyRuntimeNotPilot({MONGO_URI:'mongodb://127.0.0.1/grs_test',FRONTEND_URL:'http://localhost:5173'}));
- assert.doesNotThrow(()=>assertLegacyRuntimeNotPilot({MONGO_URI:'mongodb+srv://grs_staging_app:fixture@cluster.example.mongodb.net/grs_staging',FRONTEND_URL:'https://grs-staging-v2.onrender.com'}));
- assert.doesNotThrow(()=>assertLegacyRuntimeNotPilot({GRS_CANONICAL_PILOT_MODE:'off',MONGO_URI:'mongodb+srv://legacy:fixture@cluster.example.mongodb.net/legacy',FRONTEND_URL:'https://other.onrender.com'}));
+ assert.doesNotThrow(()=>assertLegacyRuntimeNotPilot({MONGO_URI:mockUri('mongodb+srv','grs_staging_app','cluster.example.mongodb.net','grs_staging'),FRONTEND_URL:'https://grs-staging-v2.onrender.com'}));
+ assert.doesNotThrow(()=>assertLegacyRuntimeNotPilot({GRS_CANONICAL_PILOT_MODE:'off',MONGO_URI:mockUri('mongodb+srv','legacy','cluster.example.mongodb.net','legacy'),FRONTEND_URL:'https://other.onrender.com'}));
 });
 test('CLI output is categorical and exits nonzero for matching, malformed and rejected inputs',()=>{
  const {env,manifest}=fixture(),cli=path.resolve(__dirname,'../production-identity-preflight.js');
