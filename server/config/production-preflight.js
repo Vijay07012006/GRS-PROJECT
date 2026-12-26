@@ -1,10 +1,11 @@
 'use strict';
 const {DATABASE,PRINCIPAL,MIGRATOR}=require('./production-reservation');
 const {createHash}=require('node:crypto');
+const {readPilotEmailConfig,ENV_NAMES}=require('./production-email-config');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const idx=(key,unique=false,extra={})=>({key,unique,...extra});
-// Planned canonical v1 namespace; deliberately not the Mongoose fixture
+// Planned canonical v4 namespace; deliberately not the Mongoose fixture
 // collection names. Every collection must have explicit schema and indexes
 // provisioned by a separate migration principal before an adapter is written.
 const CATALOG=Object.freeze({
@@ -32,8 +33,8 @@ const BLOCKED_ENV=['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_MFA_ENCRYPTION_K
 const DISABLED_FLAGS=['GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED','GRS_DISTRIBUTED_RATE_LIMIT','GRS_REQUIRE_STAFF_MFA','GRS_REQUIRE_STUDENT_MFA'];
 function configCheck(env){
  if(!env||REQUIRED_ENV.some(k=>typeof env[k]!=='string')||env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!=='preflight'||
-  BLOCKED_ENV.some(k=>env[k]!==undefined)||DISABLED_FLAGS.some(k=>env[k]!==undefined&&env[k]!=='false')||
-  Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')&&!REQUIRED_ENV.includes(k)))return null;
+  BLOCKED_ENV.some(k=>env[k]!==undefined)||Object.keys(env).some(k=>k.startsWith('GRS_BREVO_'))||DISABLED_FLAGS.some(k=>env[k]!==undefined&&env[k]!=='false')||
+  Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')&&!REQUIRED_ENV.includes(k)&&!ENV_NAMES.includes(k)))return null;
  if(KEY_NAMES.some(k=>!hex(env[k]))||new Set(KEY_NAMES.map(k=>env[k])).size!==KEY_NAMES.length)return null;
  let origin,uri;try{origin=new URL(env.GRS_PILOT_ORIGIN);uri=new URL(env.GRS_PILOT_APP_URI);}catch{return null;}
  if(origin.protocol!=='https:'||origin.origin!==env.GRS_PILOT_ORIGIN||origin.username||origin.password||origin.port||!/^grs-pilot(?:-[a-z0-9]+)*\.onrender\.com$/.test(origin.hostname))return null;
@@ -42,8 +43,9 @@ function configCheck(env){
  const allowed=new Map([['retryWrites','true'],['w','majority'],['tls','true'],['authSource','admin'],['readPreference','primary']]);
  const seen=new Set();for(const [k,v] of uri.searchParams){if(seen.has(k)||!allowed.has(k)||allowed.get(k)!==v)return null;seen.add(k);}
  if(!seen.has('retryWrites')||!seen.has('w'))return null;
+ let email;try{email=readPilotEmailConfig(env);}catch{return null;}
  // No actual config value enters output or report.
- return {markerDigest:createHash('sha256').update('grs:pilot:preflight:v4:'+env.GRS_PILOT_MARKER).digest('hex')};
+ return {emailMode:email.mode,markerDigest:createHash('sha256').update('grs:pilot:preflight:v4:'+env.GRS_PILOT_MARKER).digest('hex')};
 }
 function indexEqual(a,b){
  // Field ordering matters for Mongo compound keys. No sparse, collation,
@@ -70,7 +72,7 @@ function catalogCheck(manifest,config){
 }
 function preflight(env,manifest){
  const config=configCheck(env),catalog=!!config&&catalogCheck(manifest,config);
- return Object.freeze({configuration:config?'PASS':'FAIL',catalogContract:catalog?'PASS':'FAIL',releaseApproved:false,
-  blockers:['CANONICAL_PRODUCTION_AUTH_NOT_IMPLEMENTED','CANONICAL_ROUTE_MOUNT_NOT_IMPLEMENTED','MIGRATION_EXECUTION_AND_INDEPENDENT_INDEX_PRIVILEGE_VERIFICATION_PENDING','INSTITUTION_APPROVAL_AND_PRIVACY_REVIEW_PENDING','PROVIDER_AND_RECOVERY_REVIEW_PENDING']});
+ return Object.freeze({configuration:config?'PASS':'FAIL',emailConfiguration:config?config.emailMode==='off'?'OFF':'SANDBOX_CONFIGURED':'REFUSED',catalogContract:catalog?'PASS':'FAIL',releaseApproved:false,
+  blockers:['REAL_IDENTITY_SCOPE_AND_PRODUCTION_AUTH_REVIEW_PENDING','CANONICAL_PRODUCTION_ROUTE_MOUNT_NOT_IMPLEMENTED','MIGRATION_EXECUTION_AND_INDEPENDENT_INDEX_PRIVILEGE_VERIFICATION_PENDING','INSTITUTION_APPROVAL_AND_PRIVACY_REVIEW_PENDING','VERIFIED_PROVIDER_LIVE_DELIVERY_AND_RECOVERY_REVIEW_PENDING']});
 }
 module.exports={preflight,CATALOG,runtimeActions};

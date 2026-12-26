@@ -3,10 +3,11 @@ const {randomBytes,randomInt,createHmac,timingSafeEqual,createPublicKey,sign}=re
 const {exact,syntheticKey}=require('./policy');
 const {proofPayload,PROOF_TTL}=require('./production-owner-proof');
 const {isOwnerMailboxCapture}=require('../notifications/canonical-owner-mailbox-delivery');
+const {isPilotBrevoRehearsal}=require('../notifications/canonical-brevo-sandbox');
 const MAX_ATTEMPTS=5,DAY=86400000,PURPOSE='mailbox-owner-possession';
 function createOwnerMailboxIssuer({privateKey,publicKey,material,delivery,collection,ready,time,txn,limit,readCeremony,deny,oid}){
  if(privateKey?.type!=='private'||privateKey.asymmetricKeyType!=='ed25519'||publicKey?.type!=='public'||publicKey.asymmetricKeyType!=='ed25519'||
- !createPublicKey(privateKey).export({type:'spki',format:'der'}).equals(publicKey.export({type:'spki',format:'der'}))||!Buffer.isBuffer(material)||material.length!==32||!isOwnerMailboxCapture(delivery))throw Error('Mailbox issuer unavailable');
+ !createPublicKey(privateKey).export({type:'spki',format:'der'}).equals(publicKey.export({type:'spki',format:'der'}))||!Buffer.isBuffer(material)||material.length!==32||(!isOwnerMailboxCapture(delivery)&&!isPilotBrevoRehearsal(delivery)))throw Error('Mailbox issuer unavailable');
  const key=Buffer.from(material),rows=()=>collection('owner_mailbox_proofs');
  const hash=(purpose,value)=>createHmac('sha256',key).update('grs:pilot-owner-mailbox:v4:'+purpose+':'+value).digest('hex');
  const emailDigest=p=>hash('email',p.email);
@@ -28,12 +29,12 @@ function createOwnerMailboxIssuer({privateKey,publicKey,material,delivery,collec
   row.digest=otpDigest(p,row,otp);
   await txn(async s=>{await currentPrepared(p,s,time());await rows().insertOne(row,{session:s});});
   // Outside Mongo transaction retries. No provider calls or real recipient.
-  const result=await delivery.send({email:p.email,purpose:PURPOSE,otp,expiresAt:row.expiresAt.valueOf()});
-  const accepted=result?.status==='accepted'&&time()<row.expiresAt.valueOf();
+  const result=await delivery.send({email:p.email,purpose:PURPOSE,otp,expiresAt:row.expiresAt.valueOf(),requestId:row.challengeId});
+  const accepted=isOwnerMailboxCapture(delivery)&&result?.status==='accepted'&&time()<row.expiresAt.valueOf();
   const update=accepted?{$set:{state:'awaiting_code'}}:{$set:{state:'delivery_failed'},$unset:{digest:''}};
   const settled=await rows().updateOne({_id:row._id,state:'prepared',digest:row.digest},update);
   if(settled.modifiedCount!==1)fail();
-  return accepted?{state:'awaiting_code',expiresAt:row.expiresAt,attemptsRemaining:MAX_ATTEMPTS}:{state:'delivery_failed'};
+  return accepted?{state:'awaiting_code',expiresAt:row.expiresAt,attemptsRemaining:MAX_ATTEMPTS} :{state:'delivery_failed',...(result?.status==='sandbox_validated'?{category:'sandbox_validated'}:{})};
  }
  async function verifyCode(handle,csrf,body){
   if(!exact(body,['code'])||typeof body.code!=='string'||!/^\d{6}$/.test(body.code))fail();
