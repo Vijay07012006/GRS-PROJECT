@@ -12,7 +12,8 @@ const active=(r,at)=>r&&Number.isSafeInteger(at)&&Number.isSafeInteger(r.issuedA
  Number.isSafeInteger(r.attempts)&&r.attempts>=0&&r.attempts<MAX_ATTEMPTS&&typeof r.digest==='string'&&/^[a-f0-9]{64}$/.test(r.digest);
 // Refuse any non-disposable database until migration/release review. This repository has
 // no runtime mount, production configuration, identity writes or live provider dependency.
-function createPendingStudentEmailRepository({marker}={},scoped=createRepository(),enrollment=createStudentEnrollmentRepository(scoped)){
+const validRevision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
+function createPendingProofStoreGuard(marker){
  if(typeof marker!=='string'||!/^[a-f0-9]{32}$/.test(marker))throw Error('Pending proof requires expected disposable marker');
  async function ready(){
   const connection=mongoose.connection;
@@ -23,8 +24,12 @@ function createPendingStudentEmailRepository({marker}={},scoped=createRepository
   const indexes=await Pending.collection.indexes();
   if(!indexes.some(i=>i.unique===true&&!i.sparse&&!i.partialFilterExpression&&JSON.stringify(i.key)===JSON.stringify({institutionId:1,email:1})))throw Error('Pending proof unique index unavailable');
  }
- const read=(scope,s)=>Pending.findOne(scopeFilter(scope)).select('_id state +challenge').session(s).lean();
- const match=(scope,row,at)=>({...scopeFilter(scope),state:row.state,'challenge.challengeId':row.challenge.challengeId,
+ return ready;
+}
+function createPendingStudentEmailRepository({marker}={},scoped=createRepository(),enrollment=createStudentEnrollmentRepository(scoped)){
+ const ready=createPendingProofStoreGuard(marker);
+ const read=(scope,s)=>Pending.findOne(scopeFilter(scope)).select('_id state revision +challenge').session(s).lean();
+ const match=(scope,row,at)=>({...scopeFilter(scope),state:row.state,revision:row.revision,'challenge.challengeId':row.challenge.challengeId,
   'challenge.digest':row.challenge.digest,'challenge.attempts':row.challenge.attempts,'challenge.consumedAt':null,
   'challenge.issuedAt':row.challenge.issuedAt,'challenge.expiresAt':{$eq:row.challenge.expiresAt,$gt:at}});
  async function update(where,change,s){
@@ -47,8 +52,8 @@ function createPendingStudentEmailRepository({marker}={},scoped=createRepository
    await ready();
    return scoped.transaction(async s=>{
     const row=await read(scope,s),now=clock();
-    if(row?.state!=='prepared'||row.challenge?.challengeId!==cid||!active(row.challenge,now))return false;
-    return update(match(scope,row,now),{$set:{state:outcome==='accepted'?'awaiting_code':'delivery_failed'},...(outcome==='failed'?{$unset:{'challenge.digest':1}}:{})},s);
+    if(row?.state!=='prepared'||!validRevision(row.revision)||row.challenge?.challengeId!==cid||!active(row.challenge,now))return false;
+    return update(match(scope,row,now),{$set:{state:outcome==='accepted'?'awaiting_code':'delivery_failed'},$inc:{revision:1},...(outcome==='failed'?{$unset:{'challenge.digest':1}}:{})},s);
    });
   },
   async verify(scope,clock,matches){
@@ -58,15 +63,15 @@ function createPendingStudentEmailRepository({marker}={},scoped=createRepository
    // A competing request can never report success before the single consuming commit.
    return scoped.transaction(async s=>{
     const row=await read(scope,s),now=clock();
-    if(row?.state!=='awaiting_code'||!active(row.challenge,now))return false;
+    if(row?.state!=='awaiting_code'||!validRevision(row.revision)||!active(row.challenge,now))return false;
     const correct=matches(row.challenge,now)===true,next=row.challenge.attempts+1;
     const set={'challenge.attempts':next};let unset;
     if(correct){set.state='email_verified';set.emailVerifiedAt=new Date(now);set['challenge.consumedAt']=now;unset={'challenge.digest':1};}
     else if(next>=MAX_ATTEMPTS){set.state='locked';unset={'challenge.digest':1};}
-    if(!await update(match(scope,row,now),{$set:set,...(unset?{$unset:unset}:{})},s))return false;
+    if(!await update(match(scope,row,now),{$set:set,$inc:{revision:1},...(unset?{$unset:unset}:{})},s))return false;
     return correct;
    });
   }
  };
 }
-module.exports={createPendingStudentEmailRepository};
+module.exports={createPendingStudentEmailRepository,createPendingProofStoreGuard};

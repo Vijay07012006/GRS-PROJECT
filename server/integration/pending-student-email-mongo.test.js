@@ -4,10 +4,15 @@ const Pending=require('../model/PendingStudentEmail'),College=require('../model/
 const {createPendingStudentEmailService}=require('../identity/pending-student-email-service');
 const {createPendingStudentEmailRepository}=require('../identity/pending-student-email-repository');
 const {TTL_MS,MAX_ATTEMPTS}=require('../identity/email-challenge');
+const Admin=require('../model/Admin'),Owner=require('../model/InstitutionOwner'),Membership=require('../model/WorkflowMembership');
+const {createPendingStudentReviewService}=require('../identity/pending-student-review-service');
+const {createPendingStudentReviewRepository}=require('../identity/pending-student-review-repository');
+const {REVIEW_WINDOW_MS}=require('../identity/pending-student-review-policy');
+const {encryptSecret,totp}=require('../identity/mfa-crypto'),bcrypt=require('bcrypt');
 const oid=()=>String(new mongoose.Types.ObjectId());
 const denied=code=>e=>e?.code===code;
 const uri='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true';
-test('isolated Mongo pending proof CAS, tenant/dept fences, atomic budget and replay',async()=>{
+test('isolated Mongo pending proof and review CAS, authority fences, atomic budget and replay',async()=>{
  const name='grs_test_'+randomBytes(12).toString('hex'),marker=randomBytes(16).toString('hex');let owned=false;
  try{
   await mongoose.connect(uri,{dbName:name,serverSelectionTimeoutMS:4000,autoIndex:false,autoCreate:false});
@@ -15,7 +20,7 @@ test('isolated Mongo pending proof CAS, tenant/dept fences, atomic budget and re
   assert.equal((await mongoose.connection.db.admin().command({hello:1})).setName,'grsrs');
   assert.equal((await mongoose.connection.db.listCollections().toArray()).length,0);
   await mongoose.connection.db.createCollection('grs_test_owner');await mongoose.connection.db.collection('grs_test_owner').insertOne({marker});owned=true;
-  for(const model of [Pending,College,Unit]){await model.createCollection();await model.createIndexes();}
+  for(const model of [Pending,College,Unit,Admin,Owner,Membership]){await model.createCollection();await model.createIndexes();}
   const org=oid(),otherOrg=oid(),campus=oid(),otherCampus=oid(),dept=oid(),otherDept=oid();
   await College.insertMany([{_id:org,name:'Synthetic pending A',code:'SPD-A'},{_id:otherOrg,name:'Synthetic pending B',code:'SPD-B'}]);
   await Unit.insertMany([{_id:campus,institutionId:org,kind:'campus',code:'BASE',name:'Synthetic campus A'},{_id:dept,institutionId:org,kind:'department',code:'CORE',name:'Synthetic department A',parentCampusId:campus},{_id:otherCampus,institutionId:otherOrg,kind:'campus',code:'BASE',name:'Synthetic campus B'},{_id:otherDept,institutionId:otherOrg,kind:'department',code:'CORE',name:'Synthetic department B',parentCampusId:otherCampus}]);
@@ -63,6 +68,67 @@ test('isolated Mongo pending proof CAS, tenant/dept fences, atomic budget and re
   assert.deepEqual(await a.verify(other.scope,other.delivery.otp),{state:'email_verified'});
   // Proving ownership must never create accounts or tenant memberships.
   for(const collection of ['admins','students','workflowmemberships'])assert.equal(await mongoose.connection.db.collection(collection).countDocuments({}),0);
+  // Decision-only review: only the independently granted active institution owner,
+  // backed by a scoped managed staff session and fresh password/TOTP, may review.
+  const primaryOwner=oid(),foreignOwner=oid(),triager=oid(),unownedAdmin=oid(),mfaMaterial=randomBytes(32);
+  // Eliminate a rare random adjacent-step TOTP collision in the replay fixture.
+  let authSecret;const initialStep=Math.floor(now/30000);
+  do{authSecret=randomBytes(20);}while(new Set(Array.from({length:7},(_,i)=>totp(authSecret,initialStep-1+i))).size!==7);
+  const passphrase=randomBytes(24).toString('base64url'),hash=await bcrypt.hash(passphrase,4);
+  await Admin.insertMany([primaryOwner,foreignOwner,triager,unownedAdmin].map(accountId=>({_id:accountId,email:accountId+'@example.invalid',loginKey:accountId+'@example.invalid',password:hash,sessionVersion:3,mfaEnabled:true,mfaEnabledAt:new Date(),mfaCipher:encryptSecret(authSecret,mfaMaterial,accountId),mfaLastStep:-1})));
+  await Owner.insertMany([{institutionId:org,adminId:primaryOwner,active:true,verifiedAt:new Date()},{institutionId:otherOrg,adminId:foreignOwner,active:true,verifiedAt:new Date()}]);
+  await Membership.insertMany([[org,primaryOwner,'InstitutionAdmin'],[otherOrg,foreignOwner,'InstitutionAdmin'],[org,triager,'Triage'],[org,unownedAdmin,'InstitutionAdmin']].map(([institutionId,adminId,role])=>({institutionId,adminId,role,active:true,verifiedAt:new Date()})));
+  const auth=id=>({id,role:'Admin',sessionVersion:3});
+  const reviewer=()=>createPendingStudentReviewService(createPendingStudentReviewRepository({marker}),{mfaMaterial,clock:()=>now});
+  const reviewA=reviewer(),reviewB=reviewer(),ownerAuth=auth(primaryOwner);
+  const approve=status=>({departmentId:status.departmentId,expectedRevision:status.revision,decision:'approve',reason:'enrollment_verified',eligibilityConfirmed:true,currentPassword:passphrase,authenticatorCode:totp(authSecret,Math.floor(now/30000))});
+  const deny=status=>({...approve(status),decision:'deny',reason:'enrollment_unconfirmed',eligibilityConfirmed:false});
+  const status=await reviewA.status(ownerAuth,org,prepared.scope.pendingId);
+  assert.equal(status.reviewable,true);assert.equal(status.revision,2);assert.equal(status.email,undefined);assert.equal(status.challenge,undefined);assert.equal(status.review,undefined);
+  for(const user of [auth(triager),auth(unownedAdmin),auth(foreignOwner),{...ownerAuth,sessionVersion:2}])await assert.rejects(reviewA.status(user,org,prepared.scope.pendingId),denied('FORBIDDEN'));
+  await assert.rejects(reviewA.status(ownerAuth,otherOrg,other.scope.pendingId),denied('FORBIDDEN'));
+  await assert.rejects(reviewA.status(ownerAuth,org,other.scope.pendingId),denied('REVIEW_UNAVAILABLE'));
+  await assert.rejects(reviewA.status(ownerAuth,org,guesses.scope.pendingId),denied('REVIEW_UNAVAILABLE'));
+  await assert.rejects(reviewA.decide(ownerAuth,org,prepared.scope.pendingId,{...approve(status),expectedRevision:status.revision-1}),denied('REVIEW_UNAVAILABLE'));
+  await assert.rejects(reviewA.decide(ownerAuth,org,prepared.scope.pendingId,{...approve(status),departmentId:otherDept}),denied('REVIEW_UNAVAILABLE'));
+  await assert.rejects(reviewA.decide(ownerAuth,org,prepared.scope.pendingId,{...approve(status),currentPassword:randomBytes(24).toString('base64url')}),denied('REVIEW_PROOF_FAILED'));
+  assert.equal((await Admin.findById(primaryOwner).lean()).mfaLastStep,-1);
+  const outcomes=await Promise.allSettled([reviewA.decide(ownerAuth,org,prepared.scope.pendingId,approve(status)),reviewB.decide(ownerAuth,org,prepared.scope.pendingId,deny(status))]);
+  assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(outcomes.filter(r=>r.status==='rejected'&&['REVIEW_PROOF_FAILED','REVIEW_UNAVAILABLE'].includes(r.reason?.code)).length,1);
+  const finished=await reviewA.status(ownerAuth,org,prepared.scope.pendingId);
+  assert.ok(['review_approved','review_denied'].includes(finished.state));assert.equal(finished.revision,3);assert.equal(finished.reviewable,false);
+  assert.equal((await Pending.findById(prepared.scope.pendingId).lean()).review,undefined);
+  const receipt=(await Pending.findById(prepared.scope.pendingId).select('+review').lean()).review;
+  assert.equal(receipt.actorRole,'InstitutionAdmin');assert.equal(String(receipt.reviewerId),primaryOwner);assert.equal(receipt.reviewedRevision,2);assert.equal(receipt.decision,finished.decision);
+  for(const field of ['email','password','mfaCipher','otp','digest','credential','authenticatorCode'])assert.equal(Object.hasOwn(receipt,field),false);
+  assert.equal((await Admin.findById(primaryOwner).lean()).mfaLastStep,Math.floor(now/30000));
+  await assert.rejects(reviewA.decide(ownerAuth,org,prepared.scope.pendingId,approve(status)),denied('REVIEW_UNAVAILABLE'));
+  const verifyNew=async name=>{const p=await a.prepare(input(name));assert.equal(await a.settle(p.scope,p.delivery.challengeId,'accepted'),true);assert.deepEqual(await a.verify(p.scope,p.delivery.otp),{state:'email_verified'});return p.scope.pendingId;};
+  const denialId=await verifyNew('review-denial'),denialStatus=await reviewA.status(ownerAuth,org,denialId);
+  await assert.rejects(reviewA.decide(ownerAuth,org,denialId,deny(denialStatus)),denied('REVIEW_PROOF_FAILED')); // same TOTP step already consumed
+  now+=30000;
+  assert.equal((await reviewA.decide(ownerAuth,org,denialId,deny(denialStatus))).state,'review_denied');
+  now+=30000;
+  const approvalId=await verifyNew('review-approval'),approvalStatus=await reviewA.status(ownerAuth,org,approvalId);
+  await Unit.updateOne({_id:dept,institutionId:org},{$set:{active:false}});
+  assert.equal((await reviewA.status(ownerAuth,org,approvalId)).reviewable,false);
+  await assert.rejects(reviewA.decide(ownerAuth,org,approvalId,approve(approvalStatus)),denied('REVIEW_UNAVAILABLE'));
+  await Unit.updateOne({_id:dept,institutionId:org},{$set:{active:true}});
+  assert.equal((await reviewA.decide(ownerAuth,org,approvalId,approve(approvalStatus))).state,'review_approved');
+  const expiryReview=await verifyNew('review-expiry');now+=REVIEW_WINDOW_MS;
+  const expiryState=await reviewA.status(ownerAuth,org,expiryReview);assert.equal(expiryState.reviewable,false);
+  await assert.rejects(reviewA.decide(ownerAuth,org,expiryReview,approve(expiryState)),denied('REVIEW_UNAVAILABLE'));
+  const revokedReview=await verifyNew('review-revoked'),revokedStatus=await reviewA.status(ownerAuth,org,revokedReview);
+  await Owner.updateOne({institutionId:org,adminId:primaryOwner},{$set:{active:false}});
+  await assert.rejects(reviewA.decide(ownerAuth,org,revokedReview,approve(revokedStatus)),denied('FORBIDDEN'));
+  assert.equal((await Pending.findById(revokedReview).lean()).state,'email_verified');
+  assert.equal(await Admin.countDocuments({}),4);assert.equal(await Membership.countDocuments({}),4);
+  assert.equal(await mongoose.connection.db.collection('students').countDocuments({}),0);
+  assert.equal((await Admin.findById(primaryOwner).lean()).sessionVersion,3);
+  // Check mandatory authority index gate without ever touching a live database.
+  await Owner.collection.dropIndex('institutionId_1');
+  await assert.rejects(reviewA.status(ownerAuth,org,revokedReview),/authority indexes unavailable/);
   await Pending.collection.dropIndex('institutionId_1_email_1');
   await assert.rejects(a.prepare(input('missing-index')),/unique index unavailable/);
  }finally{

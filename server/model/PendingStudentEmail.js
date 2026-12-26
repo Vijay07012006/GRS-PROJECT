@@ -2,6 +2,7 @@
 const mongoose=require('mongoose');
 const {syntheticKey}=require('../identity/policy');
 const {MAX_ATTEMPTS}=require('../identity/email-challenge');
+const {reviewReasons}=require('../identity/pending-student-review-policy');
 const oid=mongoose.Schema.Types.ObjectId;
 const safeMs={type:Number,required:true,min:0,validate:Number.isSafeInteger};
 const challenge=new mongoose.Schema({
@@ -11,14 +12,26 @@ const challenge=new mongoose.Schema({
  consumedAt:{type:Number,default:null,validate:v=>v===null||(Number.isSafeInteger(v)&&v>=0)},
  digest:{type:String,match:/^[a-f0-9]{64}$/}
 },{_id:false,strict:'throw'});
-// Unmounted proof-only foundation. Deliberately accepts synthetic identities only.
+const reviewSchema=new mongoose.Schema({
+ reviewerId:{type:oid,required:true},
+ authorityGrantId:{type:oid,required:true},
+ actorRole:{type:String,enum:['InstitutionAdmin'],required:true},
+ decision:{type:String,enum:['approve','deny'],required:true},
+ reason:{type:String,enum:reviewReasons,required:true},
+ reviewedRevision:{...safeMs,max:Number.MAX_SAFE_INTEGER-1},
+ reviewedEmailVerifiedAt:{type:Date,required:true},
+ decidedAt:{type:Date,required:true}
+},{_id:false,strict:'throw'});
+// Unmounted proof and decision-only foundation. Deliberately accepts synthetic identities only.
 const pending=new mongoose.Schema({
  institutionId:{type:oid,required:true,immutable:true},
  departmentId:{type:oid,required:true,immutable:true},
  email:{type:String,required:true,immutable:true,select:false,validate:syntheticKey},
- state:{type:String,enum:['prepared','awaiting_code','delivery_failed','email_verified','locked'],required:true},
+ state:{type:String,enum:['prepared','awaiting_code','delivery_failed','email_verified','locked','review_approved','review_denied'],required:true},
  challenge:{type:challenge,required:true,select:false},
- emailVerifiedAt:{type:Date,default:null}
+ revision:{...safeMs,default:0,max:Number.MAX_SAFE_INTEGER},
+ emailVerifiedAt:{type:Date,default:null},
+ review:{type:reviewSchema,select:false,default:undefined}
 },{strict:'throw',autoCreate:false,autoIndex:false,timestamps:true,versionKey:false});
 pending.index({institutionId:1,email:1},{unique:true});
 pending.index({institutionId:1,state:1,_id:1});
