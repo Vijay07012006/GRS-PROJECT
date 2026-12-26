@@ -1,4 +1,5 @@
 'use strict';
+const {hasEdgePreviewEnv}=require('./production-reservation');
 const {normalizeStaffEmail,syntheticKey}=require('../identity/policy');
 const ENDPOINT='https://api.brevo.com/v3/smtp/email';
 const ENV_NAMES=Object.freeze(['GRS_PILOT_EMAIL_MODE','GRS_PILOT_BREVO_API_KEY','GRS_PILOT_BREVO_SENDER','GRS_PILOT_BREVO_VERIFIED_DOMAIN','GRS_PILOT_BREVO_APPROVED_RECIPIENT','GRS_PILOT_BREVO_ENDPOINT']);
@@ -13,7 +14,7 @@ function approvedAddress(v){
 // Environment values are inspected only by offline preflight currently.
 // No live mode, arbitrary endpoint or address list is accepted.
 function readPilotEmailConfig(env=process.env){
- if(!env||typeof env!=='object')configError();
+ if(!env||typeof env!=='object'||hasEdgePreviewEnv(env))configError();
  if(Object.keys(env).some(k=>k.startsWith('GRS_BREVO_')))configError();
  const mode=env.GRS_PILOT_EMAIL_MODE??'off';
  if(mode==='off'){

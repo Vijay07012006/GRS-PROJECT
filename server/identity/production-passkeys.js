@@ -19,9 +19,19 @@ function safeResponse(response,registration){
 }
 // Internal reusable canonical passkey repository adapter. Only the guarded
 // auth core can construct it with its private session/transaction functions.
-function createPilotPasskeys({origin,previewContext,connection,hostedOrigin,material,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code}){
+function createPilotPasskeys({origin,previewContext,edgeContext,connection,hostedOrigin,edgeOrigin,material,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code}){
  let rp;
- if(previewContext!==undefined){
+ if(edgeContext!==undefined){
+  if(previewContext!==undefined||hostedOrigin!==undefined)throw Error('Passkey origin refused');
+  const {isEdgePreviewContext}=require('./edge-preview-context');
+  let u;try{u=new URL(origin);}catch{throw Error('Passkey origin refused');}
+  // The independent context pins the exact external Worker URL. Do not use
+  // a Render origin, parent-domain RP, arbitrary HTTPS domain or local origin.
+  const worker=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/;
+  if(!isEdgePreviewContext(edgeContext,connection,origin)||origin!==edgeOrigin||u.origin!==origin||u.protocol!=='https:'||u.port||u.username||u.password||!worker.test(u.hostname))throw Error('Passkey origin refused');
+  rp=Object.freeze({origin,rpID:u.hostname});
+ }else if(edgeOrigin!==undefined)throw Error('Passkey origin refused');
+ else if(previewContext!==undefined){
   const {isHostedPreviewContext}=require('./hosted-preview-context'),u=new URL(origin);
   if(!isHostedPreviewContext(previewContext,connection,origin)||origin!==hostedOrigin||u.origin!==origin||u.protocol!=='https:'||u.port||u.username||u.password||!/^grs-canonical-preview(?:-[a-z0-9]+)*\.onrender\.com$/.test(u.hostname))throw Error('Passkey origin refused');
   rp=Object.freeze({origin,rpID:u.hostname});

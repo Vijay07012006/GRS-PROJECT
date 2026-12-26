@@ -20,9 +20,12 @@ function reservedUri(value){
 function reservedOrigin(value){
  try{return /^(?:grs-pilot|grs-canonical-preview|grs-canonical-edge-preview)(?:-[a-z0-9]+)*\.(?:onrender\.com|vercel\.app)$/.test(new URL(value).hostname);}catch{return false;}
 }
+// Reject any edge mode presence, even blank/disabled or case alias, from
+// pre-existing modes. No environment values are emitted or interpreted.
+const hasEdgePreviewEnv=env=>Boolean(env&&Object.keys(env).some(k=>/^GRS_EDGE_/i.test(k)||/^GRS_CANONICAL_EDGE_MODE$/i.test(k)));
 function assertLegacyRuntimeNotPilot(env=process.env){
  if((env.GRS_CANONICAL_PILOT_MODE!==undefined&&env.GRS_CANONICAL_PILOT_MODE!=='off')||
-   env.GRS_CANONICAL_PREVIEW_MODE!==undefined||env.GRS_CANONICAL_EDGE_MODE!==undefined||Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')||k.startsWith('GRS_PREVIEW_')||k.startsWith('GRS_LOCAL_PREVIEW_')||k.startsWith('GRS_EDGE_'))||reservedUri(env.MONGO_URI)||reservedOrigin(env.FRONTEND_URL)||reservedOrigin(env.RENDER_EXTERNAL_URL))
+   env.GRS_CANONICAL_PREVIEW_MODE!==undefined||hasEdgePreviewEnv(env)||Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')||k.startsWith('GRS_PREVIEW_')||k.startsWith('GRS_LOCAL_PREVIEW_'))||reservedUri(env.MONGO_URI)||reservedOrigin(env.FRONTEND_URL)||reservedOrigin(env.RENDER_EXTERNAL_URL))
   throw Error('Canonical production pilot is not enabled');
 }
-module.exports={DATABASE,PRINCIPAL,MIGRATOR,EDGE_DATABASE,EDGE_APP,EDGE_MIGRATOR,reservedUri,reservedOrigin,assertLegacyRuntimeNotPilot};
+module.exports={DATABASE,PRINCIPAL,MIGRATOR,EDGE_DATABASE,EDGE_APP,EDGE_MIGRATOR,reservedUri,reservedOrigin,hasEdgePreviewEnv,assertLegacyRuntimeNotPilot};

@@ -2,6 +2,7 @@
 // All sensitive values are read without echo; not accepted as command arguments.
 const mongoose=require('mongoose'),readline=require('node:readline'),{Writable}=require('node:stream');
 const {databaseConfig}=require('./config/hosted-staging');
+const {hasEdgePreviewEnv}=require('./config/production-reservation');
 const {accounts,email,validatePasswords,initializeHostedStaging}=require('./identity/hosted-bootstrap');
 async function ask(label,secret=false){
  if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Private interactive terminal required');
@@ -10,7 +11,7 @@ async function ask(label,secret=false){
  try{return await new Promise((resolve,reject)=>{rl.once('SIGINT',()=>reject(Error('Refused')));rl.once('close',()=>reject(Error('Refused')));rl.question(secret?'':label,resolve);});}finally{rl.close();if(secret)process.stdout.write('\n');}
 }
 async function main(){
- if(process.argv.length!==2||process.env.CI==='true'||process.env.GITHUB_ACTIONS==='true'||process.env.RENDER==='true')throw Error('Operator preflight refused');
+ if(process.argv.length!==2||hasEdgePreviewEnv(process.env)||process.env.CI==='true'||process.env.GITHUB_ACTIONS==='true'||process.env.RENDER==='true')throw Error('Operator preflight refused');
  const env={GRS_STAGING_ATLAS_HOST:await ask('Exact Atlas SRV hostname (no scheme or password): '),MONGO_URI:await ask('Private staging MongoDB URI: ',true),GRS_STAGING_MARKER:await ask('Private 64-hex staging marker (save privately for Render): ',true)};
  const config=databaseConfig(env),passwords={};
  for(const [label] of accounts){const pass=await ask(`Unique password for ${email(label)} (at least 16 characters): `,true),confirm=await ask('Confirm password: ',true);if(pass!==confirm)throw Error('Password confirmation refused');passwords[label]=pass;}

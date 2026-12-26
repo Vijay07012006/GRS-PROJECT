@@ -1,6 +1,7 @@
 // Hosted staging preflight is independent from the local pilot. The runtime
 // requires a completed marker before startup and never imports real data.
 const {createHash,timingSafeEqual}=require('node:crypto');
+const {hasEdgePreviewEnv}=require('./production-reservation');
 const {mfaKey,studentMfaKey}=require('../identity/mfa-crypto');
 const DATABASE='grs_staging',USER='grs_staging_app';
 const MARKER_ID='grs-hosted-staging-v1';
@@ -10,6 +11,7 @@ const validMarker=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const markerDigest=v=>{if(!validMarker(v))refuse();return createHash('sha256').update('grs:hosted-staging:v1:'+v).digest('hex');};
 function targetsStagingDatabase(uri){try{return decodeURIComponent(new URL(uri).pathname)==='/'+DATABASE;}catch{return false;}}
 function databaseConfig(env){
+ if(!env||hasEdgePreviewEnv(env))refuse();
  const host=env.GRS_STAGING_ATLAS_HOST;
  if(!atlasHost(host)||!validMarker(env.GRS_STAGING_MARKER)||typeof env.MONGO_URI!=='string'||env.MONGO_URI.length>4096)refuse();
  let uri;try{uri=new URL(env.MONGO_URI);}catch{refuse();}
@@ -19,7 +21,7 @@ function databaseConfig(env){
  return Object.freeze({name:DATABASE,host,markerDigest:markerDigest(env.GRS_STAGING_MARKER)});
 }
 function hostedStagingConfig(env){
- if(env.NODE_ENV!=='production'||env.GRS_HOSTED_STAGING_ENABLED!=='true'||env.GRS_WORKFLOW_ENABLED!=='true'||env.PUBLIC_REGISTRATION_ENABLED!=='false'||env.GRS_DISTRIBUTED_RATE_LIMIT!=='true'||env.GRS_REQUIRE_STAFF_MFA!=='true'||env.GRS_REQUIRE_STUDENT_MFA!=='true'||env.RENDER!=='true'||env.TRUST_PROXY!=='1')refuse();
+ if(!env||hasEdgePreviewEnv(env)||env.NODE_ENV!=='production'||env.GRS_HOSTED_STAGING_ENABLED!=='true'||env.GRS_WORKFLOW_ENABLED!=='true'||env.PUBLIC_REGISTRATION_ENABLED!=='false'||env.GRS_DISTRIBUTED_RATE_LIMIT!=='true'||env.GRS_REQUIRE_STAFF_MFA!=='true'||env.GRS_REQUIRE_STUDENT_MFA!=='true'||env.RENDER!=='true'||env.TRUST_PROXY!=='1')refuse();
  let origin;try{origin=new URL(env.FRONTEND_URL);}catch{refuse();}
  if(origin.protocol!=='https:'||origin.origin!==env.FRONTEND_URL||origin.origin!==env.RENDER_EXTERNAL_URL||!/^grs-staging(?:-[a-z0-9-]+)?\.onrender\.com$/.test(origin.hostname)||origin.username||origin.password||origin.port)refuse();
  const staff=mfaKey(env),student=studentMfaKey(env),access=env.GRS_STAGING_ACCESS_KEY;

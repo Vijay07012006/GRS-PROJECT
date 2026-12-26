@@ -5,13 +5,14 @@ const {createCanonicalPilotAuth}=require('./production-auth-core'),{createCanoni
 const {createOwnerMailboxCapture}=require('../notifications/canonical-owner-mailbox-delivery'),{createProvisioningCapture}=require('./production-account-provisioning'),{createMembershipCapture}=require('./production-memberships'),{createAccountSecurityCapture}=require('./production-account-security');
 const {fixtureMaterial,createPreviewCapture,ensureFixtureSchool,issuePreviewProof,fixtureEmails,readPreviewAssets,page,CSS,OP_HTML,OP_JS}=require('./hosted-preview-runtime');
 const {exact}=require('./policy');
+const {hasEdgePreviewEnv}=require('../config/production-reservation');
 const ACCESS_COOKIE='__Host-grs_local_preview_access',OPERATOR_COOKIE='__Host-grs_local_preview_operator',TTL=8*60*60000;
 const options={httpOnly:true,secure:true,sameSite:'strict',path:'/'};
 const refuse=()=>{throw Error('Local synthetic preview refused');};
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const KEYS=['GRS_LOCAL_PREVIEW_CONFIRMATION','GRS_LOCAL_PREVIEW_PORT','GRS_LOCAL_PREVIEW_ACCESS_KEY','GRS_LOCAL_PREVIEW_OPERATOR_KEY'];
 function readLocalPreviewConfig(env){
- if(!env||env.NODE_ENV==='production'||env.RENDER!==undefined||env.RENDER_EXTERNAL_URL!==undefined||env.GRS_LOCAL_PREVIEW_CONFIRMATION!=='LOCAL_SYNTHETIC_ONLY_V8'||Object.keys(env).some(k=>k.startsWith('GRS_LOCAL_PREVIEW_')&&!KEYS.includes(k)||k.startsWith('GRS_PREVIEW_')||k.startsWith('GRS_PILOT_')||k.startsWith('GRS_BREVO_')||k.startsWith('GRS_STAGING_')||k.startsWith('GRS_MFA_')||k.startsWith('GRS_STUDENT_MFA_')||k.startsWith('GRS_REQUIRE_')||['MONGO_URI','JWT_SECRET','FRONTEND_URL','GRS_CANONICAL_PILOT_MODE','GRS_CANONICAL_PREVIEW_MODE','GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(k)))refuse();
+ if(!env||hasEdgePreviewEnv(env)||env.NODE_ENV==='production'||env.RENDER!==undefined||env.RENDER_EXTERNAL_URL!==undefined||env.GRS_LOCAL_PREVIEW_CONFIRMATION!=='LOCAL_SYNTHETIC_ONLY_V8'||Object.keys(env).some(k=>k.startsWith('GRS_LOCAL_PREVIEW_')&&!KEYS.includes(k)||k.startsWith('GRS_PREVIEW_')||k.startsWith('GRS_PILOT_')||k.startsWith('GRS_BREVO_')||k.startsWith('GRS_STAGING_')||k.startsWith('GRS_MFA_')||k.startsWith('GRS_STUDENT_MFA_')||k.startsWith('GRS_REQUIRE_')||['MONGO_URI','JWT_SECRET','FRONTEND_URL','GRS_CANONICAL_PILOT_MODE','GRS_CANONICAL_PREVIEW_MODE','GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED'].includes(k)))refuse();
  const access=env.GRS_LOCAL_PREVIEW_ACCESS_KEY,operator=env.GRS_LOCAL_PREVIEW_OPERATOR_KEY,port=Number(env.GRS_LOCAL_PREVIEW_PORT??'4080');
  if(!hex(access)||!hex(operator)||access===operator||typeof (env.GRS_LOCAL_PREVIEW_PORT??'4080')!=='string'||! /^[1-9][0-9]{3,4}$/.test(env.GRS_LOCAL_PREVIEW_PORT??'4080')||!Number.isSafeInteger(port)||port<1024||port>65535||port===27029)refuse();
  return Object.freeze({origin:'http://localhost:'+port,port,access,operator});

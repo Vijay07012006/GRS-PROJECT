@@ -1,7 +1,7 @@
 'use strict';
 const {createPublicKey,createHash}=require('node:crypto');
 const {isIP}=require('node:net');
-const {DATABASE,PRINCIPAL,MIGRATOR}=require('./production-reservation');
+const {DATABASE,PRINCIPAL,MIGRATOR,hasEdgePreviewEnv}=require('./production-reservation');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const refuse=()=>{throw Error('Private pilot configuration refused');};
 const BRAND=new WeakSet();
@@ -21,7 +21,7 @@ function proxyIps(value){
  return Object.freeze(ips);
 }
 function readPrivatePilotConfig(env,kind,operation=''){
- if(!env||!['runtime','migration'].includes(kind))refuse();
+ if(!env||hasEdgePreviewEnv(env)||!['runtime','migration'].includes(kind))refuse();
  const names=[...COMMON,...(kind==='runtime'?RUNTIME:MIGRATION)];
  const required=names.filter(n=>n!=='GRS_PILOT_RELEASE_CERTIFICATE'||operation==='certify');
  if(env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!==(kind==='runtime'?'private-runtime':'private-migrate')||required.some(n=>typeof env[n]!=='string')||

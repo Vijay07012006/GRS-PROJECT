@@ -33,6 +33,12 @@ jobs:
         run: node --test server/identity/edge-preview-contract.test.js
       - name: Verify isolated legacy and edge browser builds
         run: npm run test:edge-assets --prefix client
+      - name: Verify edge runtime context and request bridge contracts
+        run: node --test server/identity/edge-preview-context.test.js edge/edge-request-bridge.test.mjs
+      - name: Verify fixed compiled edge asset loader
+        run: node -e "if(require('./server/identity/edge-preview-assets.js').readEdgeAssets().assetPaths.length!==2)process.exit(1)"
+      - name: Verify exact owned HTTPS mapping and certificate
+        run: node --test edge/edge-https-mapping.test.mjs
       - name: Verify combined synthetic signed-edge transport
         run: node --test edge/signed-edge-combined.test.mjs
       - name: Audit production and development dependency trees
@@ -72,6 +78,16 @@ jobs:
         run: node --test edge/edge-disposable-nonce-store.integration.test.mjs
       - name: Verify combined signed-edge transport with owned CI Mongo replay store
         run: node --test edge/signed-edge-combined.integration.test.mjs
+      - name: Verify dedicated edge context and durable quota on owned CI Mongo
+        run: node --test server/identity/edge-preview-context.integration.test.js
+      - name: Verify canonical edge authentication and exact RP on owned CI Mongo
+        run: node --test server/integration/production-edge-auth-mongo.test.js
+      - name: Verify canonical edge HTTP denies missing signed admission on owned CI Mongo
+        run: node --test server/integration/production-edge-http-guard-mongo.test.js
+      - name: Verify actual signed edge bridge and replay on owned CI Mongo
+        run: node --test edge/edge-production-bridge.integration.test.mjs
+      - name: Verify scoped synthetic edge governance on owned CI Mongo
+        run: node --test server/integration/production-edge-fixture-mongo.test.js
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
       - name: Verify full canonical backup and restore
@@ -84,6 +100,10 @@ jobs:
           cd client && npx --no-install vite build --config vite.preview.config.js
       - name: Install locked Chromium test browser
         run: cd server && npx --no-install playwright install --with-deps chromium
+      - name: Verify exact HTTPS signed edge browser transport
+        run: node --test edge/edge-https-browser.test.mjs
+      - name: Verify actual edge bridge HTTPS browser with owned CI Mongo
+        run: node --test edge/edge-https-browser.integration.test.mjs
       - name: Isolated browser workflow verification
         run: npm run test:browser --prefix server
       - name: Build and smoke-test release container

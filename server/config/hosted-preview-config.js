@@ -1,5 +1,6 @@
 'use strict';
 const {isIP}=require('node:net');
+const {hasEdgePreviewEnv}=require('./production-reservation');
 const DATABASE='grs_canonical_preview',APP_USER='grs_preview_app',MIGRATION_USER='grs_preview_migrator';
 const PREVIEW_HOST=/^grs-canonical-preview(?:-[a-z0-9]+)*\.onrender\.com$/;
 const BRAND=new WeakSet();
@@ -10,7 +11,7 @@ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const refuse=()=>{throw Error('Hosted preview configuration refused');};
 function readHostedPreviewConfig(env,kind){
  const fields=[...COMMON,...(kind==='runtime'?RUNTIME:MIGRATION)];
- if(!env||!['migration','runtime'].includes(kind)||env.NODE_ENV!=='production'||env.GRS_CANONICAL_PREVIEW_MODE!==(kind==='runtime'?'private-preview':'preview-migrate')||fields.some(k=>typeof env[k]!=='string')||Object.keys(env).some(k=>k.startsWith('GRS_PREVIEW_')&&!fields.includes(k)||k.startsWith('GRS_LOCAL_PREVIEW_')||k.startsWith('GRS_PILOT_')||k.startsWith('GRS_BREVO_')||k.startsWith('GRS_STAGING_')||k.startsWith('GRS_MFA_')||k.startsWith('GRS_STUDENT_MFA_')||k.startsWith('GRS_REQUIRE_')||['MONGO_URI','JWT_SECRET','FRONTEND_URL','GRS_CANONICAL_PILOT_MODE','PUBLIC_REGISTRATION_ENABLED','GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED'].includes(k)))refuse();
+ if(!env||hasEdgePreviewEnv(env)||!['migration','runtime'].includes(kind)||env.NODE_ENV!=='production'||env.GRS_CANONICAL_PREVIEW_MODE!==(kind==='runtime'?'private-preview':'preview-migrate')||fields.some(k=>typeof env[k]!=='string')||Object.keys(env).some(k=>k.startsWith('GRS_PREVIEW_')&&!fields.includes(k)||k.startsWith('GRS_LOCAL_PREVIEW_')||k.startsWith('GRS_PILOT_')||k.startsWith('GRS_BREVO_')||k.startsWith('GRS_STAGING_')||k.startsWith('GRS_MFA_')||k.startsWith('GRS_STUDENT_MFA_')||k.startsWith('GRS_REQUIRE_')||['MONGO_URI','JWT_SECRET','FRONTEND_URL','GRS_CANONICAL_PILOT_MODE','PUBLIC_REGISTRATION_ENABLED','GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED'].includes(k)))refuse();
  const origin=env.GRS_PREVIEW_ORIGIN,host=env.GRS_PREVIEW_ATLAS_HOST,marker=env.GRS_PREVIEW_MARKER,seed=env.GRS_PREVIEW_FIXTURE_SEED,raw=env[kind==='runtime'?'GRS_PREVIEW_APP_URI':'GRS_PREVIEW_MIGRATION_URI'];
  let o,u;try{o=new URL(origin);u=new URL(raw);}catch{refuse();}
  if(o.origin!==origin||o.protocol!=='https:'||!PREVIEW_HOST.test(o.hostname)||o.port||o.username||o.password||! /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.mongodb\.net$/.test(host)||!hex(marker)||!hex(seed)||marker===seed||raw.length>4096||u.protocol!=='mongodb+srv:'||u.hostname!==host||u.port||u.hash||u.username!==(kind==='runtime'?APP_USER:MIGRATION_USER)||!u.password||u.pathname!=='/'+DATABASE)refuse();

@@ -14,6 +14,9 @@ const {createPilotRegistry}=require('./production-registry');
 const {createPilotAccountSecurity,isAccountSecurityCapture,invalidateIdentityProofs}=require('./production-account-security');
 const {createPilotGrievances}=require('./production-grievances');
 const SESSION_TTL=8*60*60*1000,LOGIN_WINDOW=15*60*1000;
+const EDGE_AUTH=new WeakMap(),EDGE_AUTH_CLASS=new WeakSet();
+// One argument is mode classification only, never authorization. Exact binding is invalidated on disposal.
+function isEdgeCanonicalPilotAuth(core,context,connection,origin){if(arguments.length===1)return EDGE_AUTH_CLASS.has(core);if(arguments.length!==4)return false;const bound=EDGE_AUTH.get(core);return Boolean(bound&&bound.context===context&&bound.connection===connection&&bound.origin===origin&&require('./edge-preview-context').isEdgePreviewContext(context,connection,origin));}
 const code=v=>typeof v==='string'&&/^\d{6}$/.test(v);
 const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
 const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
@@ -49,7 +52,7 @@ const ceremonyAad=p=>Buffer.from(JSON.stringify(['grs:pilot-owner-ceremony:v2',S
 const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 // Unmounted canonical schema service: synthetic identities only, actual durable
 // sessions and transactional owner bootstrap. No request-provided actor flags.
-async function createCanonicalPilotAuth({connection,marker,previewContext,sessionKey,mfaKey,ceremonyKey,rateKey,platformGovernancePublicKey,mailboxPublicKey,mailboxPrivateKey,mailboxProofKey,mailboxDelivery,passkeyOrigin,membershipProofKey,membershipDelivery,eligibilityPublicKey,provisioningMaterial,provisioningDelivery,provisioningPublicKey,institutionPublicKey,accountProofKey,accountDelivery,clock=Date.now}={}){
+async function createCanonicalPilotAuth({connection,marker,previewContext,edgeContext,sessionKey,mfaKey,ceremonyKey,rateKey,platformGovernancePublicKey,mailboxPublicKey,mailboxPrivateKey,mailboxProofKey,mailboxDelivery,passkeyOrigin,membershipProofKey,membershipDelivery,eligibilityPublicKey,provisioningMaterial,provisioningDelivery,provisioningPublicKey,institutionPublicKey,accountProofKey,accountDelivery,clock=Date.now}={}){
  if(![sessionKey,mfaKey,ceremonyKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,ceremonyKey,rateKey].map(k=>k.toString('hex'))).size!==4||typeof clock!=='function')deny();
  const mailboxEnabled=[mailboxPrivateKey,mailboxProofKey,mailboxDelivery].some(v=>v!==undefined);
  if(mailboxEnabled&&(!keyOK(mailboxProofKey)||[sessionKey,mfaKey,ceremonyKey,rateKey].some(k=>k.equals(mailboxProofKey))))deny();
@@ -65,9 +68,19 @@ async function createCanonicalPilotAuth({connection,marker,previewContext,sessio
  const accountEmailEnabled=[accountProofKey,accountDelivery].some(v=>v!==undefined);
  if(accountEmailEnabled&&(!keyOK(accountProofKey)||!isAccountSecurityCapture(accountDelivery)||
  [sessionKey,mfaKey,ceremonyKey,rateKey,...(mailboxEnabled?[mailboxProofKey]:[]),...(membershipEnabled?[membershipProofKey]:[]),...(provisioningEnabled?[provisioningMaterial]:[])].some(k=>k.equals(accountProofKey))))deny();
- const hosted=previewContext!==undefined;
- let hostedGuard,hostedOrigin;
- if(hosted){
+ const hosted=previewContext!==undefined,edge=edgeContext!==undefined;
+ // The edge runtime requires its independent, connection-bound capability. It
+ // must never fall back to a local marker or a hosted-preview context.
+ if(edge&&(hosted||marker!==undefined))deny();
+ let hostedGuard,hostedOrigin,edgeGuard,edgeOrigin;
+ if(edge){
+  try{
+   edgeGuard=require('./edge-preview-context');
+   if(!edgeGuard.isEdgePreviewContext(edgeContext,connection))deny();
+   edgeOrigin=await edgeGuard.assertEdgePreviewContext(edgeContext,connection);
+   if(typeof edgeOrigin!=='string'||passkeyOrigin!==undefined&&passkeyOrigin!==edgeOrigin||!edgeGuard.isEdgePreviewContext(edgeContext,connection,edgeOrigin))deny();
+  }catch{deny();}
+ }else if(hosted){
   if(marker!==undefined)deny();
   try{
    hostedGuard=require('./hosted-preview-context');
@@ -83,7 +96,7 @@ async function createCanonicalPilotAuth({connection,marker,previewContext,sessio
  let disposed=false;
  const collection=n=>db.collection('pilot_'+n);
  const time=()=>{const now=clock();if(!nowOK(now))deny();return now;};
- async function ready(){if(disposed)deny();try{if(hosted){const info=await hostedGuard.assertHostedPreviewContext(previewContext,connection);if(info.origin!==hostedOrigin)deny();}else await assertReadyTarget(connection,marker);}catch{deny();}}
+ async function ready(){if(disposed)deny();try{if(edge){if(await edgeGuard.assertEdgePreviewContext(edgeContext,connection,edgeOrigin)!==edgeOrigin)deny();}else if(hosted){const info=await hostedGuard.assertHostedPreviewContext(previewContext,connection);if(info.origin!==hostedOrigin)deny();}else await assertReadyTarget(connection,marker);}catch{deny();}}
  async function txn(fn){
   let s;
   try{s=await connection.startSession();return await s.withTransaction(()=>fn(s),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});}catch(e){if(e?.code==='AUTH_UNAVAILABLE'||e?.code==='OWNER_BOOTSTRAP_UNAVAILABLE'||e?.code==='THROTTLED')throw e;deny();}finally{if(s)await s.endSession().catch(()=>{});}
@@ -251,13 +264,15 @@ async function createCanonicalPilotAuth({connection,marker,previewContext,sessio
  const mailboxIssuer=mailboxEnabled?createOwnerMailboxIssuer({privateKey:mailboxPrivateKey,publicKey:mailboxPublicKey,material:mailboxProofKey,delivery:mailboxDelivery,collection,ready,time,txn,limit,readCeremony,registry,deny,oid}):null;
  const ownerMailbox=mailboxIssuer?Object.freeze({start:mailboxIssuer.start,verify:mailboxIssuer.verify}):null;
  const passkeyMaterial=createHmac('sha256',sessionMaterial).update('grs:pilot-passkey:challenge-key:v3').digest();
- const passkeys=passkeyOrigin===undefined?null:createPilotPasskeys({origin:passkeyOrigin,previewContext,connection,hostedOrigin,material:passkeyMaterial,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code});
+ const passkeys=passkeyOrigin===undefined?null:createPilotPasskeys({origin:passkeyOrigin,previewContext,edgeContext,connection,hostedOrigin,edgeOrigin,material:passkeyMaterial,collection,ready,time,txn,session,credentials,consumeCredential,issueSession,audit,limit,assertMfa,currentAccount,deny,oid,password,code});
  passkeyMaterial.fill(0);
  const memberships=membershipEnabled?createPilotMemberships({material:membershipProofKey,delivery:membershipDelivery,registry,collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,currentAccount,deny,oid,objectId:toId,password}):null;
  const accountProvisioning=provisioningEnabled?createAccountProvisioning({material:provisioningMaterial,delivery:provisioningDelivery,registry,collection,ready,time,txn,limit,audit,oid,objectId:toId,encryptEnvelope,decryptEnvelope,encryptSecret:(seed,identityId)=>encryptSecret(seed,mfaMaterial,identityId),hashPassword:pw=>bcrypt.hash(pw,12),deny}):null;
  const grievances=createPilotGrievances({collection,registry,ready,time,txn,session,currentAccount,deny,oid,objectId:toId});
  const accountSecurity=createPilotAccountSecurity({material:accountProofKey,delivery:accountDelivery,collection,ready,time,txn,session,credentials,consumeCredential,audit,limit,deny,oid,objectId:toId,password,hashPassword:pw=>bcrypt.hash(pw,12),comparePassword:(pw,hash)=>bcrypt.compare(pw,hash)});
- function dispose(){accountSecurity.dispose();accountProvisioning?.dispose();disposed=true;mailboxIssuer?.dispose();passkeys?.dispose();memberships?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
- return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,ownerMailbox,memberships,accountProvisioning,registry:registry.governed,grievances,accountSecurity,dispose});
+ function dispose(){EDGE_AUTH.delete(core);accountSecurity.dispose();accountProvisioning?.dispose();disposed=true;mailboxIssuer?.dispose();passkeys?.dispose();memberships?.dispose();sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
+ const core=Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,passkeys,passkeyOrigin,ownerMailbox,memberships,accountProvisioning,registry:registry.governed,grievances,accountSecurity,dispose});
+ if(edge){EDGE_AUTH_CLASS.add(core);EDGE_AUTH.set(core,{context:edgeContext,connection,origin:edgeOrigin});}
+ return core;
 }
-module.exports={createCanonicalPilotAuth,SESSION_TTL};
+module.exports={createCanonicalPilotAuth,isEdgeCanonicalPilotAuth,SESSION_TTL};

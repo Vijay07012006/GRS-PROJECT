@@ -1,5 +1,5 @@
 'use strict';
-const {DATABASE,PRINCIPAL,MIGRATOR}=require('./production-reservation');
+const {DATABASE,PRINCIPAL,MIGRATOR,hasEdgePreviewEnv}=require('./production-reservation');
 const {createHash}=require('node:crypto');
 const {readPilotEmailConfig,ENV_NAMES}=require('./production-email-config');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -39,7 +39,7 @@ const REQUIRED_ENV=['NODE_ENV','GRS_CANONICAL_PILOT_MODE','GRS_PILOT_ORIGIN','GR
 const BLOCKED_ENV=['MONGO_URI','FRONTEND_URL','JWT_SECRET','GRS_MFA_ENCRYPTION_KEY','GRS_STUDENT_MFA_ENCRYPTION_KEY','GRS_STAGING_ACCESS_KEY','GRS_STAGING_MARKER','GRS_STAGING_ATLAS_HOST','GRS_BREVO_API_KEY','GRS_BREVO_MODE'];
 const DISABLED_FLAGS=['GRS_HOSTED_STAGING_ENABLED','GRS_WORKFLOW_ENABLED','PUBLIC_REGISTRATION_ENABLED','GRS_DISTRIBUTED_RATE_LIMIT','GRS_REQUIRE_STAFF_MFA','GRS_REQUIRE_STUDENT_MFA'];
 function configCheck(env){
- if(!env||REQUIRED_ENV.some(k=>typeof env[k]!=='string')||env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!=='preflight'||
+ if(!env||hasEdgePreviewEnv(env)||REQUIRED_ENV.some(k=>typeof env[k]!=='string')||env.NODE_ENV!=='production'||env.GRS_CANONICAL_PILOT_MODE!=='preflight'||
   BLOCKED_ENV.some(k=>env[k]!==undefined)||Object.keys(env).some(k=>k.startsWith('GRS_BREVO_'))||DISABLED_FLAGS.some(k=>env[k]!==undefined&&env[k]!=='false')||
   Object.keys(env).some(k=>k.startsWith('GRS_PILOT_')&&!REQUIRED_ENV.includes(k)&&!ENV_NAMES.includes(k)))return null;
  if(KEY_NAMES.some(k=>!hex(env[k]))||new Set(KEY_NAMES.map(k=>env[k])).size!==KEY_NAMES.length)return null;
