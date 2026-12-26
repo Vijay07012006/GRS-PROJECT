@@ -59,3 +59,13 @@ test('unavailable, malformed, aborted and denied invitation responses fail close
  let calls=0;await assert.rejects(performInvitationAction(async()=>{calls++;},'issue',fields,ac.signal),{code:'REQUEST_UNAVAILABLE'});assert.equal(calls,0);
  assert.equal(invitationErrorMessage('unknown'),invitationErrorMessage('REQUEST_UNAVAILABLE'));
 });
+
+test('status lookup uses exact school/reference without credentials and trusts only closed deadline metadata',async()=>{
+ const fields={institutionId:school,invitationId:invite},request=invitationRequest('status',fields);
+ assert.deepEqual(request,{method:'GET',path:'/api/fixture/invitations/'+school+'/'+invite+'/status'});
+ for(const extra of [{currentPassword:randomBytes(24).toString('base64url')},{owner:true},{invitationId:'../invalid'}])assert.throws(()=>invitationRequest('status',{...fields,...extra}),{code:'INVALID_INPUT'});
+ const status={...issued,mailboxExpiresAt:'2026-12-25T11:00:00.000Z',mailboxCodeUsable:false,invitationExpired:false};
+ assert.deepEqual(await performInvitationAction(async req=>{assert.deepEqual(req,request);return {ok:true,json:async()=>status};},'status',fields),status);
+ for(const bad of [{...status,mailboxCodeUsable:'false'},{...status,invitationId:other},{...status,mailboxCodeUsable:true,invitationExpired:true},{...status,mailboxExpiresAt:'invalid'},{...status,attempts:2},{...status,code:'012345'}])assert.throws(()=>invitationReceipt('status',fields,bad),{code:'REQUEST_UNAVAILABLE'});
+ assert.deepEqual(invitationReceipt('status',fields,{...status,state:'revoked'}),{...status,state:'revoked'});
+});

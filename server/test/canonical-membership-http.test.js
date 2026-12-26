@@ -8,7 +8,7 @@ test('actual loopback canonical HTTP membership/account transport strips unknown
  const core=Object.fromEntries(['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].map(k=>[k,async()=>{throw Error('unexpected');}]));
  core.memberships=Object.fromEntries(['issue','verifyInvite','accept','revokeInvite','beginStudent','verifyStudent','reviewStudent','activate','roleContext','revokeMembership','pendingStatus','inviteStatus'].map(k=>[k,async(...args)=>{
   calls.push([k,args]);
-  if(k==='issue'||k==='inviteStatus')return {institutionId,invitationId,role:'Resolver',state:'awaiting_code',revision:1,expiresAt:new Date(),rawProof:privateMarker};
+  if(k==='issue'||k==='inviteStatus')return {institutionId,invitationId,role:'Resolver',state:'awaiting_code',revision:1,expiresAt:new Date(),rawProof:privateMarker,...(k==='inviteStatus'?{mailboxExpiresAt:new Date(),mailboxCodeUsable:false,invitationExpired:false,attempts:4,targetEmail:privateMarker}:{})};
   if(k==='roleContext')return {institutionId,identityId,role:'Student',departmentId,enrollmentId:id(),revision:0,secret:privateMarker};
   throw Error('unexpected');
  }]));
@@ -26,7 +26,7 @@ test('actual loopback canonical HTTP membership/account transport strips unknown
   assert.equal(calls.length,0);
   const issued=await call('memberships/staff/issue',issue,auth);assert.equal(issued.status,200);assert(!JSON.stringify(issued.value).includes(privateMarker));assert.deepEqual(Object.keys(issued.value),['invitationId','institutionId','role','state','revision','expiresAt']);
   assert.equal(calls[0][1][0],session);assert.equal(calls[0][1][1],csrf);
-  const status=await call('memberships/staff/status/'+institutionId+'/'+invitationId,undefined,auth);assert.equal(status.status,200);assert(!JSON.stringify(status.value).includes(privateMarker));
+  const status=await call('memberships/staff/status/'+institutionId+'/'+invitationId,undefined,auth);assert.equal(status.status,200);assert(!JSON.stringify(status.value).includes(privateMarker));assert.deepEqual(Object.keys(status.value),['invitationId','institutionId','role','state','revision','expiresAt','mailboxExpiresAt','mailboxCodeUsable','invitationExpired']);assert.equal(status.value.mailboxCodeUsable,false);assert(!Object.hasOwn(status.value,'attempts'));
   const context=await call('memberships/context/'+institutionId+'/student',undefined,auth);assert.equal(context.status,200);assert(!JSON.stringify(context.value).includes(privateMarker));
   const prepared=await call('account/prepare',{approval:{}});assert.equal(prepared.status,201);assert(!JSON.stringify(prepared.value).includes(account));assert(!JSON.stringify(prepared.value).includes(accountCsrf));assert(!JSON.stringify(prepared.value).includes(privateMarker));
   assert(prepared.cookies.some(c=>c.startsWith(COOKIE.account+'=')&&/HttpOnly/i.test(c)&&/Secure/i.test(c)));

@@ -5,8 +5,8 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 export const opaqueId=v=>typeof v==='string'&&/^[a-f0-9]{24}$/.test(v);
 const revision=v=>Number.isSafeInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER;
 const proofFields=['currentPassword','authenticatorCode'];
-const fieldSets={issue:['institutionId','targetEmail','role',...proofFields],verify:['institutionId','invitationId','code',...proofFields],accept:['institutionId','invitationId','expectedRevision',...proofFields],revoke:['institutionId','invitationId','expectedRevision',...proofFields]};
-const expectedStates={issue:['awaiting_code','delivery_failed'],verify:['email_verified'],accept:['accepted'],revoke:['revoked']};
+const fieldSets={status:['institutionId','invitationId'],issue:['institutionId','targetEmail','role',...proofFields],verify:['institutionId','invitationId','code',...proofFields],accept:['institutionId','invitationId','expectedRevision',...proofFields],revoke:['institutionId','invitationId','expectedRevision',...proofFields]};
+const expectedStates={status:['prepared','awaiting_code','delivery_failed','locked','email_verified','accepted','revoked'],issue:['awaiting_code','delivery_failed'],verify:['email_verified'],accept:['accepted'],revoke:['revoked']};
 const messages=Object.freeze({
  INVALID_INPUT:'Review the required fields and enter a fresh authenticator code.',
  AUTH_PROOF_FAILED:'The current credentials could not be confirmed. Use a fresh authenticator code.',
@@ -17,6 +17,9 @@ const messages=Object.freeze({
  UNAUTHORIZED:'Sign in again before continuing.',
  CSRF_REQUIRED:'The session could not be confirmed. Sign in again.',
  RATE_LIMITED:'Too many requests. Wait before trying again.',
+ AUTH_UNAVAILABLE:'The server could not confirm this invitation, proof or current authority. Refresh the exact invitation status before any renewed action.',
+ REQUEST_REFUSED:'The private invitation request was refused.',
+ THROTTLED:'Too many attempts. Wait before another request.',
  REQUEST_UNAVAILABLE:'The request could not be confirmed. Do not automatically retry an invitation or verification.'
 });
 export function invitationErrorMessage(code){return Object.hasOwn(messages,code)?messages[code]:messages.REQUEST_UNAVAILABLE;}
@@ -30,7 +33,8 @@ export function syntheticInvitationEmail(value){
  return /^[a-z0-9][a-z0-9._+-]{0,63}$/.test(local)&&!local.endsWith('.')&&!local.includes('..')&&domain.length<=189&&domain.endsWith('.invalid')&&domain.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 }
 export function invitationRequest(action,fields){
- if(!Object.hasOwn(fieldSets,action)||!exact(fields,fieldSets[action])||!opaqueId(fields.institutionId)||!credentialsOK(fields))throw problem('INVALID_INPUT');
+ if(!Object.hasOwn(fieldSets,action)||!exact(fields,fieldSets[action])||!opaqueId(fields.institutionId)||action!=='status'&&!credentialsOK(fields))throw problem('INVALID_INPUT');
+ if(action==='status'){if(!opaqueId(fields.invitationId))throw problem('INVALID_INPUT');return {method:'GET',path:'/api/fixture/invitations/'+fields.institutionId+'/'+fields.invitationId+'/status'};}
  const body={institutionId:fields.institutionId,currentPassword:fields.currentPassword,authenticatorCode:fields.authenticatorCode};
  let path='/api/fixture/invitations';
  if(action==='issue'){
@@ -50,7 +54,9 @@ export function invitationRequest(action,fields){
 export function invitationReceipt(action,fields,value){
  const base=['invitationId','institutionId','role','state','revision','expiresAt'];
  if(action==='accept')base.push('membershipId');
+ if(action==='status')base.push('mailboxExpiresAt','mailboxCodeUsable','invitationExpired');
  if(!Object.hasOwn(expectedStates,action)||!exact(value,base)||!opaqueId(value.invitationId)||value.institutionId!==fields.institutionId||!staffInviteRoles.includes(value.role)||!expectedStates[action].includes(value.state)||!revision(value.revision)||typeof value.expiresAt!=='string'||!Number.isFinite(Date.parse(value.expiresAt)))throw problem('REQUEST_UNAVAILABLE');
+ if(action==='status'&&(!(value.mailboxExpiresAt===null||typeof value.mailboxExpiresAt==='string'&&Number.isFinite(Date.parse(value.mailboxExpiresAt)))||typeof value.mailboxCodeUsable!=='boolean'||typeof value.invitationExpired!=='boolean'||value.mailboxCodeUsable&&(value.state!=='awaiting_code'||value.mailboxExpiresAt===null||value.invitationExpired)))throw problem('REQUEST_UNAVAILABLE');
  if(action==='issue'&&value.role!==fields.role)throw problem('REQUEST_UNAVAILABLE');
  if(action!=='issue'&&value.invitationId!==fields.invitationId)throw problem('REQUEST_UNAVAILABLE');
  if((action==='accept'||action==='revoke')&&value.revision!==fields.expectedRevision+1)throw problem('REQUEST_UNAVAILABLE');

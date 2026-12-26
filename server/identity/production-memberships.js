@@ -282,7 +282,12 @@ function createPilotMemberships({material,delivery,registry,collection,ready,tim
     const authority=await c('owner_authorities').findOne({institutionId:org,identityId:a._id,active:true,role:'InstitutionAdmin'},{session:s});
     if(!grant||!authority||!dateOK(grant.verifiedAt,now)||!dateOK(authority.verifiedAt,now))fail();
    }
-   return staff?publicInvite(r):pendingDTO(r);
+   if(!staff)return pendingDTO(r);
+   // Status only: two independent deadlines, computed from the server clock.
+   // Never return code, attempt count, digest, recipient email or authority.
+   const expires=r.challenge?.expiresAt;
+   const mailboxExpiresAt=Number.isSafeInteger(expires)&&expires>=0&&Number.isFinite(new Date(expires).valueOf())?new Date(expires):null;
+   return {...publicInvite(r),mailboxExpiresAt,mailboxCodeUsable:r.state==='awaiting_code'&&Boolean(openInvite(r,now)&&challengeAlive(r.challenge,now)),invitationExpired:!(r.expiresAt instanceof Date)||!Number.isFinite(r.expiresAt.valueOf())||r.expiresAt.valueOf()<=now};
   });
  }
  const safe=fn=>async(...args)=>{try{return await fn(...args);}catch(e){if(e?.code==='THROTTLED')throw e;fail();}};

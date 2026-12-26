@@ -16,6 +16,11 @@ function attachCanonicalMembershipHttp(app,{memberships,wrap,sessionToken,csrfTo
   if(!r||!id(r.invitationId)||!id(r.institutionId)||!ROLES.includes(r.role)||!STAFF_STATES.includes(r.state)||!revision(r.revision)||!(r.expiresAt instanceof Date)||!Number.isFinite(r.expiresAt.valueOf())||(accepted&&!id(r.membershipId)))throw denied();
   return {invitationId:r.invitationId,institutionId:r.institutionId,role:r.role,state:r.state,revision:r.revision,expiresAt:r.expiresAt,...(accepted?{membershipId:r.membershipId}:{})};
  };
+ const invitationStatus=r=>{
+  const base=invitation(r),expiry=r.mailboxExpiresAt;
+  if(!(expiry===null||expiry instanceof Date&&Number.isFinite(expiry.valueOf()))||typeof r.mailboxCodeUsable!=='boolean'||typeof r.invitationExpired!=='boolean'||r.mailboxCodeUsable&&(r.state!=='awaiting_code'||expiry===null||r.invitationExpired))throw denied();
+  return {...base,mailboxExpiresAt:expiry,mailboxCodeUsable:r.mailboxCodeUsable,invitationExpired:r.invitationExpired};
+ };
  const pending=(r,activated=false)=>{
   if(!r||![r.pendingId,r.institutionId,r.departmentId].every(id)||!STUDENT_STATES.includes(r.state)||!revision(r.revision)||(activated&&!id(r.enrollmentId)))throw denied();
   return {pendingId:r.pendingId,institutionId:r.institutionId,departmentId:r.departmentId,state:r.state,revision:r.revision,...(activated?{enrollmentId:r.enrollmentId}:{})};
@@ -42,7 +47,7 @@ function attachCanonicalMembershipHttp(app,{memberships,wrap,sessionToken,csrfTo
  });
  app.get(base+'/staff/status/:institutionId/:invitationId',wrap(async(req,res)=>{
   noQuery(req);const {institutionId,invitationId}=req.params;if(![institutionId,invitationId].every(id))throw denied();
-  res.json(invitation(await memberships.inviteStatus(sessionToken(req),{institutionId,invitationId})));
+  res.json(invitationStatus(await memberships.inviteStatus(sessionToken(req),{institutionId,invitationId})));
  }));
  app.get(base+'/student/status/:institutionId/:departmentId/:pendingId',wrap(async(req,res)=>{
   noQuery(req);const {institutionId,departmentId,pendingId}=req.params;if(![institutionId,departmentId,pendingId].every(id))throw denied();

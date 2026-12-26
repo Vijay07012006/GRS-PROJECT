@@ -11,6 +11,7 @@ const {provisioningPayload,createProvisioningCapture,TTL}=require('../identity/p
 const {createMembershipCapture,eligibilityPayload}=require('../identity/production-memberships');
 const {ACTIVATION_WINDOW_MS}=require('../identity/pending-student-review-policy');
 const {totp}=require('../identity/mfa-crypto');
+const {TTL_MS}=require('../identity/email-challenge');
 const oid=()=>String(new mongoose.Types.ObjectId());
 function seedFromBase32(v){let acc=0,n=0;const bytes=[];for(const c of v){acc=(acc<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);n+=5;if(n>=8){n-=8;bytes.push((acc>>>n)&255);}}return Buffer.from(bytes);}
 const freshBody=(actor,code,extra={})=>({...extra,currentPassword:actor.password,authenticatorCode:code});
@@ -74,9 +75,19 @@ test('canonical API v6 actual nonowner provisioning, staff invite, student revie
   const issue={institutionId,targetEmail:staff.email,role:'Resolver'};
   assert.equal((await foreign.client.call('memberships/staff/issue',freshBody(foreign,fresh(foreign),issue))).status,401);
   assert.equal((await owner.client.call('memberships/staff/issue',{...freshBody(owner,fresh(owner),issue),actorId:owner.identityId})).status,403);
-  const issued=await owner.client.call('memberships/staff/issue',freshBody(owner,fresh(owner),issue));assert.equal(issued.status,200);assert.equal(issued.value.state,'awaiting_code');assert(!Object.hasOwn(issued.value,'email'));assert(!Object.hasOwn(issued.value,'challenge'));
-  const invitationId=issued.value.invitationId,invitePath='memberships/staff/status/'+institutionId+'/'+invitationId;
-  assert.equal((await foreign.client.call(invitePath)).status,401);assert.equal((await student.client.call(invitePath)).status,401);assert.equal((await staff.client.call(invitePath)).value.state,'awaiting_code');
+  let issued=await owner.client.call('memberships/staff/issue',freshBody(owner,fresh(owner),issue));assert.equal(issued.status,200);assert.equal(issued.value.state,'awaiting_code');assert(!Object.hasOwn(issued.value,'email'));assert(!Object.hasOwn(issued.value,'challenge'));
+  let invitationId=issued.value.invitationId,invitePath='memberships/staff/status/'+institutionId+'/'+invitationId;
+  assert.equal((await foreign.client.call(invitePath)).status,401);assert.equal((await student.client.call(invitePath)).status,401);
+  const initialStatus=(await staff.client.call(invitePath)).value;assert.equal(initialStatus.state,'awaiting_code');assert.equal(initialStatus.mailboxCodeUsable,true);assert.equal(initialStatus.invitationExpired,false);assert(Date.parse(initialStatus.mailboxExpiresAt)<Date.parse(initialStatus.expiresAt));assert(!Object.hasOwn(initialStatus,'challenge'));
+  const oldId=invitationId,oldCode=membershipCodes.get('staff-invite-email-verification:'+staff.email);now+=TTL_MS+1;
+  assert.equal((await owner.client.call('logout',{})).status,200);assert.equal((await owner.client.call('login',{email:owner.email,password:owner.password,authenticatorCode:fresh(owner)})).status,200);
+  const expired=(await owner.client.call(invitePath)).value;assert.equal(expired.state,'awaiting_code');assert.equal(expired.mailboxCodeUsable,false);assert.equal(expired.invitationExpired,false);assert.equal(expired.revision,initialStatus.revision);assert.equal((await staff.client.call(invitePath)).value.mailboxCodeUsable,false);
+  assert.equal((await staff.client.call('memberships/staff/verify',freshBody(staff,fresh(staff),{institutionId,invitationId,code:oldCode}))).status,401);
+  assert.equal((await owner.client.call('memberships/staff/issue',freshBody(owner,fresh(owner),issue))).status,401);
+  const revoke=await owner.client.call('memberships/staff/revoke-invite',freshBody(owner,fresh(owner),{institutionId,invitationId,expectedRevision:expired.revision}));assert.equal(revoke.status,200);assert.equal(revoke.value.state,'revoked');
+  assert.equal((await owner.client.call(invitePath)).value.state,'revoked');
+  issued=await owner.client.call('memberships/staff/issue',freshBody(owner,fresh(owner),issue));assert.equal(issued.status,200);invitationId=issued.value.invitationId;assert.notEqual(invitationId,oldId);invitePath='memberships/staff/status/'+institutionId+'/'+invitationId;
+  assert.equal((await staff.client.call(invitePath)).value.mailboxCodeUsable,true);
   const staffCode=membershipCodes.get('staff-invite-email-verification:'+staff.email),verify={institutionId,invitationId,code:staffCode};
   assert.match(staffCode,/^\d{6}$/);
   assert.equal((await staff.client.call('memberships/staff/verify',freshBody(staff,fresh(staff),verify),{'X-GRS-CSRF':randomBytes(32).toString('base64url')})).status,403);
