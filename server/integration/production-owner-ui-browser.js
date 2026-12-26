@@ -26,10 +26,10 @@ async function main(){
   await reflow();
   const institutionId=String(new mongoose.Types.ObjectId()),email='ui-owner@example.invalid',password=randomBytes(24).toString('base64url');
   await registerFixtureSchool(core,{platform,institutionId,owner:school.publicKey,now});
-  stage='prepare';await page.getByLabel('Institution reference').fill(institutionId);await page.getByLabel('Owner email').fill(email);await page.getByRole('button',{name:'Begin secure setup'}).click();await page.getByRole('button',{name:'Request code'}).waitFor();
+  stage='prepare';await page.getByLabel('Institution reference').fill(institutionId);await page.getByLabel('Owner email').fill(email);await page.getByRole('button',{name:'Begin secure setup'}).click();await page.getByRole('button',{name:'Request code'}).waitFor();await page.getByRole('timer').waitFor();assert.match(await page.getByRole('timer').textContent(),/^(?:05:00|0[0-4]:[0-5][0-9])$/);
   const cookies=await context.cookies();assert(cookies.some(c=>c.name===COOKIE.ceremony&&c.httpOnly&&c.secure&&c.sameSite==='Strict'));assert(cookies.some(c=>c.name===COOKIE.ceremonyCsrf&&!c.httpOnly&&c.secure));
   assert.equal(await page.evaluate(n=>document.cookie.includes(n+'='),COOKIE.ceremony),false);
-  stage='mailbox';await page.getByRole('button',{name:'Request code'}).click();await page.getByLabel('Verification code').waitFor();
+  stage='mailbox';await page.getByRole('button',{name:'Request code'}).click();await page.getByLabel('Verification code').waitFor();assert(await page.getByRole('button',{name:'Code requested'}).isDisabled());
   const otp=captured.get(email);assert.match(otp,/^\d{6}$/);
   await page.getByLabel('Verification code').fill(otp==='000000'?'111111':'000000');await page.getByRole('button',{name:'Verify code'}).click();await page.getByRole('status').filter({hasText:'Attempts remaining: 4'}).waitFor();
   await page.getByLabel('Verification code').fill(otp);await page.getByRole('button',{name:'Verify code'}).click();await page.getByRole('heading',{name:'Account security'}).waitFor();
@@ -42,9 +42,12 @@ async function main(){
   const ceremonyId=await page.locator('#ceremony-ref').textContent(),payload={purpose:'institution-owner-approval',institutionId,email,ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL};
   const approval={payload,signature:sign(null,proofPayload(payload),school.privateKey).toString('base64url')};
   await page.getByLabel('Independently signed institution approval receipt (JSON)').fill(JSON.stringify(approval));await page.getByLabel('Create a strong password').fill(password);await page.getByLabel('Current authenticator code').fill(totp(seed,Math.floor(now/30000)));await page.getByRole('button',{name:'Complete verified owner setup'}).click();
-  await page.getByRole('heading',{name:'Owner setup complete'}).waitFor();assert.equal(await page.getByLabel('Private setup key').inputValue(),'');assert.equal(await page.getByLabel('Create a strong password').inputValue(),'');
+  await page.getByRole('heading',{name:'Owner setup complete'}).waitFor();assert.equal(await page.getByLabel('Private setup key').inputValue(),'');assert.equal(await page.getByLabel('Create a strong password').inputValue(),'');assert(await page.getByRole('timer').isHidden());
   const proof=await db.collection('pilot_owner_mailbox_proofs').findOne({ceremonyId});assert.equal(proof.state,'consumed');assert(!Object.hasOwn(proof,'digest'));assert.equal(await db.collection('pilot_accounts').countDocuments(),1);
   const audit=JSON.stringify(await db.collection('pilot_audit').find({}).toArray());for(const v of [password,setupKey,email,approval.signature])assert(!audit.includes(v));
+  stage='timer expiry and explicit restart';const expiryPage=await context.newPage();await expiryPage.clock.install({time:now});await expiryPage.goto(origin+'/owner');let prepares=0,requests=0;expiryPage.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/owner/prepare'))prepares++;if(r.method()==='POST'&&r.url().endsWith('/owner/mailbox/start'))requests++});
+  await expiryPage.getByLabel('Institution reference').fill(institutionId);await expiryPage.getByLabel('Owner email').fill('expiry-owner@example.invalid');await expiryPage.getByRole('button',{name:'Begin secure setup'}).click();await expiryPage.getByRole('timer').waitFor();await expiryPage.clock.fastForward(PROOF_TTL+2000);await expiryPage.getByRole('status').filter({hasText:'Setup expired'}).waitFor();assert.equal(await expiryPage.getByRole('timer').textContent(),'00:00');assert(await expiryPage.getByRole('button',{name:'Request code'}).isDisabled());assert.equal(await expiryPage.getByLabel('Private setup key').inputValue(),'');
+  expiryPage.once('dialog',dialog=>dialog.accept());await expiryPage.getByRole('button',{name:'Start a new setup'}).click();await expiryPage.getByRole('heading',{name:'Institution identity'}).waitFor();assert.equal(prepares,1);assert.equal(requests,0);await expiryPage.close();
   assert.equal(external,0);assert.equal(errors,0);await context.close();console.log('CANONICAL_OWNER_UI_BROWSER_OK');
  }finally{seed?.fill(0);if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));core?.dispose();await closeDisposable(fixture,{drop:true});}
 }
