@@ -53,5 +53,10 @@
       "source": "/recover-student",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "review/grs-authenticated-edge-foundation": false
+    }
+  }
 }

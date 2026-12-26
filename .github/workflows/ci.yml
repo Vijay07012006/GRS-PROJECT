@@ -27,6 +27,8 @@ jobs:
       - run: npm run lint --prefix client
       - run: npm run build --prefix client
       - run: npm test --prefix server
+      - name: Verify isolated signed-edge protocol and adapters
+        run: node --test edge/edge-request-protocol.test.mjs edge/edge-worker-handler.test.mjs edge/origin-admission.test.mjs
       - name: Audit production and development dependency trees
         run: |
           npm audit --prefix server --audit-level=high
@@ -60,6 +62,8 @@ jobs:
           done
           exit 1
       - run: npm run test:integration --prefix server
+      - name: Verify isolated signed-edge Mongo nonce replay boundary
+        run: node --test edge/edge-disposable-nonce-store.integration.test.mjs
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
       - name: Verify full canonical backup and restore
