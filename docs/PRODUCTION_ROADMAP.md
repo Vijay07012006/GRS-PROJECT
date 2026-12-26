@@ -15,7 +15,7 @@ GRS exists to give an institution a dependable, privacy-conscious way to receive
 | 7 | Accessible, responsive and efficient interaction | Role-specific browser scenarios across phone, tablet and desktop; keyboard navigation, bounded overflow, measured bundle and response targets |
 | 8 | Release assurance | Security regression, secret/dependency checks, staged deployment, rollback, incident response and independent review |
 
-The protected staging pilot continues to use synthetic identities. Two initial phases have been implemented and exercised; controlled real email delivery is a sub-step of phase 3, not the completion of real onboarding. UI remediation runs alongside the currently active phase and must be verified independently. No phase is a guarantee of complete security.
+The protected staging and canonical preview continue to use synthetic identities. The current canonical candidate has isolated CI evidence across identity, tenancy, permissions, grievance operations, browser behavior and release checks; the production-specific acceptance criteria are not all complete. Real email delivery, institution verification, hosted tenancy, production operational controls and the final release decision remain separate gates. See [current release readiness](SHOWCASE_READINESS.md) for exact-commit evidence and remaining obligations. No phase is a guarantee of complete security.
 
 ## The institution owns membership, not personal credentials
 

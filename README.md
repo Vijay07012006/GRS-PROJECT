@@ -2,7 +2,7 @@
 
 A full-stack case management system for educational institutions, built as a self-learning portfolio project by Vijay Kumar. GRS replaces scattered, informal complaint follow-up with accountable intake, ownership, resolution and review.
 
-**Portfolio demo:** Run the client and open `/demo` to explore a completely fictional, interactive six-role workspace. The authenticated workflow runs in an access-gated synthetic staging environment, not a public production service.
+**Portfolio demo:** Run the client and open `/demo` to explore a completely fictional, interactive six-role workspace. The separately access-gated canonical preview exercises real API and database workflows with synthetic accounts. It is not a public production service. See [release readiness](docs/SHOWCASE_READINESS.md) for the current verification boundary.
 
 ## What it does
 
@@ -12,7 +12,8 @@ A full-stack case management system for educational institutions, built as a sel
 - Institution administrators have no default access to complaint text; auditors see redacted event evidence, not private narratives.
 - Server-controlled SLA targets, optimistic revision checks and atomic case/event updates support traceability.
 - Every verified role can manage its own account security and system/light/dark appearance. Authenticator enrollment supports a locally generated QR; passkey registration and removal require fresh password and authenticator proof.
-- Notification previews are explicitly marked **not sent**. There is no active email or messaging integration.
+- The canonical preview supports independently verified synthetic owner, staff and student onboarding, role-scoped grievances and account security. Invitation lookup distinguishes the overall invitation expiry from its short-lived mailbox code; a fresh authorized revoke and replacement is available when needed.
+- Notification previews and canonical mailbox capture are synthetic. The separate controlled staging email integration does not establish real canonical mailbox delivery or production readiness.
 
 ## Architecture
 
@@ -65,7 +66,7 @@ npm ci --prefix client
 npm run dev --prefix client
 ```
 
-Open `http://127.0.0.1:5173/demo`. For the authenticated local pilot, create a **fresh synthetic replica set** and follow [the isolated workflow documentation](docs/CASE_WORKFLOW.md) and [security guidance](docs/SECURITY.md). Copy `server/.env.example` to a private local `server/.env`; use the exact fixed loopback replica-set URI, a fresh marked synthetic database and a random high-entropy signing secret. Never put secrets in frontend variables or Git. The ordinary production runtime deliberately refuses pilot activation; the explicit [hosted staging mode](docs/HOSTED_STAGING.md) requires an isolated synthetic Atlas target and access gate.
+Open `http://127.0.0.1:5173/demo`. For the private canonical preview, follow [the isolated local preview runbook](docs/LOCAL_CANONICAL_PREVIEW.md) using a separate, fresh, marker-owned synthetic replica namespace. Do not reuse or import existing project credentials or datasets. See [the protected case workflow](docs/CASE_WORKFLOW.md) for the original pilot architecture and [security guidance](docs/SECURITY.md). The ordinary production runtime deliberately refuses real canonical pilot activation. [Hosted preview](docs/HOSTED_CANONICAL_PREVIEW.md) requires a separate exact origin, verified ingress and least-privilege Atlas target.
 
 ## Verification
 
