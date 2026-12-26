@@ -1,0 +1,182 @@
+'use strict';
+const {randomBytes,createHmac,timingSafeEqual,createCipheriv,createDecipheriv}=require('node:crypto');
+const bcrypt=require('bcrypt');
+const mongoose=require('mongoose');
+const {exact,id,syntheticKey,strongPassword}=require('./policy');
+const {encodeBase32,matchedStep}=require('./mfa-crypto');
+const {createOwnerProofVerifier,PROOF_TTL}=require('./production-owner-proof');
+const {observed,assertReadyTarget}=require('./production-identity-migration');
+const SESSION_TTL=8*60*60*1000,LOGIN_WINDOW=15*60*1000;
+const code=v=>typeof v==='string'&&/^\d{6}$/.test(v);
+const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
+const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
+const nowOK=v=>Number.isSafeInteger(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER-SESSION_TTL;
+const oid=()=>new mongoose.Types.ObjectId(),toId=s=>new mongoose.Types.ObjectId(s);
+const random=()=>randomBytes(32).toString('base64url');
+const generic=(code='AUTH_UNAVAILABLE')=>Object.assign(new Error(code),{code});
+const deny=(c)=>{throw generic(c);};
+const keyOK=k=>Buffer.isBuffer(k)&&k.length===32;
+function digest(key,purpose,value){return createHmac('sha256',key).update('grs:pilot-auth:v1:'+purpose+':'+value).digest('hex');}
+const currentAccount=(a,now)=>!!a&&a.disabled===false&&syntheticKey(a.canonicalEmail)&&a.emailVerifiedAt instanceof Date&&a.emailVerifiedAt.valueOf()<=now&&Number.isSafeInteger(a.sessionVersion)&&a.sessionVersion>=0;
+const safeSession=(s,now)=>!!s&&s.revokedAt===null&&s.createdAt instanceof Date&&s.expiresAt instanceof Date&&s.mfaVerifiedAt instanceof Date&&s.createdAt.valueOf()<=now&&s.mfaVerifiedAt.valueOf()<=now&&s.expiresAt.valueOf()>now&&s.expiresAt-s.createdAt===SESSION_TTL;
+// Canonical identity-specific encryption domain, separate from legacy staff/student MFA envelopes.
+const canonicalAad=identityId=>Buffer.from('grs:canonical-pilot-totp:v1:'+identityId,'utf8');
+function encryptSecret(secret,key,identityId){
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
+ cipher.setAAD(canonicalAad(identityId));
+ const encrypted=Buffer.concat([cipher.update(secret),cipher.final()]);
+ return ['v1',iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),encrypted.toString('base64url')].join('.');
+}
+function decodePart(value,size){
+ if(typeof value!=='string'||! /^[A-Za-z0-9_-]+$/.test(value))deny();
+ const buf=Buffer.from(value,'base64url');if(buf.length!==size||buf.toString('base64url')!==value)deny();return buf;
+}
+function decryptSecret(value,key,identityId){
+ if(typeof value!=='string')deny();const p=value.split('.');if(p.length!==4||p[0]!=='v1')deny();
+ const decipher=createDecipheriv('aes-256-gcm',key,decodePart(p[1],12));decipher.setAAD(canonicalAad(identityId));decipher.setAuthTag(decodePart(p[2],16));
+ return Buffer.concat([decipher.update(decodePart(p[3],20)),decipher.final()]);
+}
+const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
+// Unmounted canonical schema service: synthetic identities only, actual durable
+// sessions and transactional owner bootstrap. No request-provided actor flags.
+async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,rateKey,institutionPublicKey,mailboxPublicKey,clock=Date.now}={}){
+ if(![sessionKey,mfaKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,rateKey].map(k=>k.toString('hex'))).size!==3||typeof clock!=='function')deny();
+ const verifyOwner=createOwnerProofVerifier({institutionPublicKey,mailboxPublicKey});
+ await observed(connection,marker);
+ const db=connection.db,sessionMaterial=Buffer.from(sessionKey),mfaMaterial=Buffer.from(mfaKey),rateMaterial=Buffer.from(rateKey);
+ const dummyHash=await bcrypt.hash(random(),12);
+ const setups=new Map();let disposed=false;
+ const collection=n=>db.collection('pilot_'+n);
+ const time=()=>{const now=clock();if(!nowOK(now))deny();return now;};
+ async function ready(){if(disposed)deny();try{await assertReadyTarget(connection,marker);}catch{deny();}}
+ async function txn(fn){
+  let s;
+  try{s=await connection.startSession();return await s.withTransaction(()=>fn(s),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});}catch(e){if(e?.code==='AUTH_UNAVAILABLE'||e?.code==='OWNER_BOOTSTRAP_UNAVAILABLE'||e?.code==='THROTTLED')throw e;deny();}finally{if(s)await s.endSession().catch(()=>{});}
+ }
+ async function audit(s,event,outcome,now,actorId=null,institutionId=null,subjectId=null){
+  await collection('audit').insertOne({_id:oid(),institutionId,actorId,subjectId,event,outcome,createdAt:new Date(now)},{session:s});
+ }
+ async function limit(scope,value,max,now){
+  const start=new Date(Math.floor(now/LOGIN_WINDOW)*LOGIN_WINDOW),keyHash=digest(rateMaterial,scope,value);
+  let row;
+  try{
+   row=await collection('rate_limits').findOneAndUpdate({keyHash,windowStart:start},{$inc:{hits:1},$setOnInsert:{_id:oid(),expiresAt:new Date(start.valueOf()+LOGIN_WINDOW)}},{upsert:true,returnDocument:'after'});
+  }catch(e){
+   if(e?.code!==11000)deny();
+   row=await collection('rate_limits').findOneAndUpdate({keyHash,windowStart:start},{$inc:{hits:1}},{returnDocument:'after'}).catch(()=>null);
+  }
+  if(!row||!Number.isSafeInteger(row.hits)||row.hits>max)deny('THROTTLED');
+ }
+ function prune(now){for(const [h,p] of setups)if(now>=p.createdAt+PROOF_TTL){p.seed.fill(0);setups.delete(h);}}
+ async function prepareOwner(request){
+  if(!exact(request,['institutionId','email'])||!id(request.institutionId)||!syntheticKey(request.email))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+  await ready();const now=time();prune(now);await limit('owner-global','global',30,now);await limit('owner-email',request.email,6,now);
+  if(setups.size>=64)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+  const handle=Object.freeze({}),seed=randomBytes(20),ceremonyId=random();
+  setups.set(handle,{...request,seed,ceremonyId,createdAt:now});
+  // Internal private setup result only; future route must bind handle to a
+  // private server ceremony/session, never serialize it or expose the seed again.
+  return {handle,ceremonyId,setupKey:encodeBase32(seed)};
+ }
+ async function bootstrapOwner(handle,request){
+  const p=setups.get(handle);if(!p)deny('OWNER_BOOTSTRAP_UNAVAILABLE');setups.delete(handle);
+  try{
+   if(!exact(request,['approval','possession','password','authenticatorCode'])||!strongPassword(request.password)||!code(request.authenticatorCode))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   await ready();const now=time();if(now>=p.createdAt+PROOF_TTL||!verifyOwner(request.approval,request.possession,p,now))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   const step=matchedStep(p.seed,request.authenticatorCode,now);if(step===null)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   const identityId=oid(),institutionId=toId(p.institutionId),hash=await bcrypt.hash(request.password,12),cipher=encryptSecret(p.seed,mfaMaterial,String(identityId));
+   return await txn(async s=>{
+    const at=time();if(at>=p.createdAt+PROOF_TTL||!verifyOwner(request.approval,request.possession,p,at)||Math.abs(Math.floor(at/30000)-step)>1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+    const date=new Date(at),relation={institutionId,identityId,verifiedAt:date,active:true,revision:0,fence:0,createdAt:date,updatedAt:date};
+    // Unique global email and unique institution owner enforce the durable
+    // replay fence even across process restarts and parallel ceremonies.
+    await collection('accounts').insertOne({_id:identityId,canonicalEmail:p.email,emailVerifiedAt:date,emailRevision:0,sessionVersion:0,disabled:false,fence:0,createdAt:date,updatedAt:date},{session:s});
+    await collection('credentials').insertOne({_id:oid(),identityId,active:true,passwordHash:hash,mfaCipher:cipher,mfaKeyVersion:1,lastStep:step,passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:random(),createdAt:date,updatedAt:date},{session:s});
+    await collection('owner_grants').insertOne({_id:oid(),...relation},{session:s});
+    await collection('owner_authorities').insertOne({_id:oid(),...relation,role:'InstitutionAdmin'},{session:s});
+    await audit(s,'owner_bootstrap','success',at,identityId,institutionId,identityId);
+    return {status:'created',identityId:String(identityId),institutionId:p.institutionId};
+   }).catch(()=>deny('OWNER_BOOTSTRAP_UNAVAILABLE'));
+  }finally{p.seed.fill(0);}
+ }
+ async function credentials(email,pw,otp){
+  let a,c;try{a=await collection('accounts').findOne({canonicalEmail:email});c=a&&await collection('credentials').findOne({identityId:a._id,active:true});}catch{deny();}
+  let same=false,step=null,seed;
+  try{same=await bcrypt.compare(pw,c?.passwordHash||dummyHash);}catch{deny();}
+  try{if(c&&c.mfaKeyVersion===1){seed=decryptSecret(c.mfaCipher,mfaMaterial,String(a._id));step=matchedStep(seed,otp,time(),c.lastStep);}}catch{}finally{seed?.fill(0);}
+  if(!same||step===null||!currentAccount(a,time())||!c)deny();
+  return {a,c,step};
+ }
+ async function consumeCredential(s,proof,now){
+  const {a,c,step}=proof;
+  if(Math.abs(Math.floor(now/30000)-step)>1)deny();
+  const current=await collection('accounts').findOneAndUpdate({_id:a._id,canonicalEmail:a.canonicalEmail,disabled:false,sessionVersion:a.sessionVersion,emailRevision:a.emailRevision,emailVerifiedAt:a.emailVerifiedAt},{$inc:{fence:1},$set:{updatedAt:new Date(now)}},{session:s,returnDocument:'after'});
+  if(!currentAccount(current,now)||step<=c.lastStep)deny();
+  const changed=await collection('credentials').updateOne({_id:c._id,identityId:a._id,active:true,passwordHash:c.passwordHash,mfaCipher:c.mfaCipher,mfaKeyVersion:1,lastStep:c.lastStep},{$set:{lastStep:step,updatedAt:new Date(now)}},{session:s});
+  if(changed.modifiedCount!==1)deny();
+  return current;
+ }
+ async function login(request){
+  if(!exact(request,['email','password','authenticatorCode'])||!syntheticKey(request.email)||!password(request.password)||!code(request.authenticatorCode))deny();
+  await ready();const now=time();await limit('login-global','global',60,now);await limit('login-email',request.email,8,now);
+  const proof=await credentials(request.email,request.password,request.authenticatorCode),bearer=random(),csrf=random();
+  return txn(async s=>{
+   const now=time(),a=await consumeCredential(s,proof,now),createdAt=new Date(now);
+   await collection('sessions').insertOne({_id:oid(),identityId:a._id,tokenDigest:digest(sessionMaterial,'session',bearer),csrfDigest:digest(sessionMaterial,'csrf',csrf),sessionVersion:a.sessionVersion,mfaVerifiedAt:createdAt,createdAt,expiresAt:new Date(now+SESSION_TTL),revokedAt:null},{session:s});
+   await audit(s,'login','success',now,a._id,null,a._id);
+   // Transport adapter must set bearer only in a secure opaque HttpOnly cookie.
+   return {bearer,csrf,expiresAt:new Date(now+SESSION_TTL)};
+  });
+ }
+ async function session(s,bearer,csrf,now){
+  if(!token(bearer)||(csrf!==undefined&&!token(csrf)))deny();
+  const row=await collection('sessions').findOne({tokenDigest:digest(sessionMaterial,'session',bearer)},{session:s});
+  if(!safeSession(row,now)||csrf!==undefined&&!eqDigest(row.csrfDigest,digest(sessionMaterial,'csrf',csrf)))deny();
+  const a=await collection('accounts').findOne({_id:row.identityId,disabled:false,sessionVersion:row.sessionVersion},{session:s});
+  const c=await collection('credentials').findOne({identityId:row.identityId,active:true},{session:s,projection:{_id:1}});
+  if(!currentAccount(a,now)||!c)deny();
+  return {row,a};
+ }
+ async function currentSession(bearer){
+  await ready();return txn(async s=>{const {row,a}=await session(s,bearer,undefined,time());return {identityId:String(a._id),expiresAt:row.expiresAt};});
+ }
+ async function ownerContext(bearer,institutionId){
+  if(!id(institutionId))deny();await ready();
+  return txn(async s=>{
+   const now=time(),{a}=await session(s,bearer,undefined,now),school=toId(institutionId);
+   const grant=await collection('owner_grants').findOne({institutionId:school,identityId:a._id,active:true},{session:s});
+   const authority=await collection('owner_authorities').findOne({institutionId:school,identityId:a._id,role:'InstitutionAdmin',active:true},{session:s});
+   if(!grant||!authority||grant.verifiedAt.valueOf()>now||authority.verifiedAt.valueOf()>now)deny();
+   // Read-only preview. A future privileged mutation must re-fence both rows
+   // with exact revisions in its write transaction (not trust this DTO).
+   return {identityId:String(a._id),institutionId,role:'InstitutionAdmin',grantRevision:grant.revision,authorityRevision:authority.revision};
+  });
+ }
+ async function logout(bearer,csrf){
+  if(!token(csrf))deny();await ready();
+  return txn(async s=>{
+   const now=time(),{row,a}=await session(s,bearer,csrf,now);
+   const result=await collection('sessions').updateOne({_id:row._id,revokedAt:null,sessionVersion:row.sessionVersion},{$set:{revokedAt:new Date(now)}},{session:s});
+   if(result.modifiedCount!==1)deny();
+   await audit(s,'logout','success',now,a._id,null,a._id);return {status:'revoked'};
+  });
+ }
+ async function revokeAll(bearer,csrf,request){
+  if(!token(csrf)||!exact(request,['password','authenticatorCode'])||!password(request.password)||!code(request.authenticatorCode))deny();
+  await ready();const snapshot=await txn(async s=>(await session(s,bearer,csrf,time())).a);
+  await limit('revoke-identity',String(snapshot._id),5,time());
+  const proof=await credentials(snapshot.canonicalEmail,request.password,request.authenticatorCode);
+  return txn(async s=>{
+   const now=time(),{a}=await session(s,bearer,csrf,now);
+   if(String(a._id)!==String(proof.a._id)||a.sessionVersion!==proof.a.sessionVersion||a.sessionVersion>=Number.MAX_SAFE_INTEGER)deny();
+   await consumeCredential(s,proof,now);
+   const changed=await collection('accounts').updateOne({_id:a._id,sessionVersion:a.sessionVersion,disabled:false},{$inc:{sessionVersion:1},$set:{updatedAt:new Date(now)}},{session:s});
+   if(changed.modifiedCount!==1)deny();
+   await collection('sessions').updateMany({identityId:a._id,revokedAt:null},{$set:{revokedAt:new Date(now)}},{session:s});
+   await audit(s,'session_revoked','success',now,a._id,null,a._id);return {status:'revoked'};
+  });
+ }
+ function dispose(){disposed=true;for(const p of setups.values())p.seed.fill(0);setups.clear();sessionMaterial.fill(0);mfaMaterial.fill(0);rateMaterial.fill(0);}
+ return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,dispose});
+}
+module.exports={createCanonicalPilotAuth,SESSION_TTL};

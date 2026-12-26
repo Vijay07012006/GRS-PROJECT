@@ -79,4 +79,10 @@ async function migrate(connection,marker){
  if(changed.modifiedCount!==1)refused();
  return observed(connection,marker,{empty:true});
 }
-module.exports={migrate,observed};
+async function assertReadyTarget(connection,marker){
+ const db=await target(connection,marker);
+ const row=await db.collection(MARKER).findOne({_id:MARKER_ID});
+ if(!markerMatches(row,marker,'ready')||await db.collection(MARKER).countDocuments({},{limit:2})!==1)refused();
+ return db;
+}
+module.exports={migrate,observed,assertReadyTarget};
