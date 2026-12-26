@@ -7,7 +7,7 @@
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "dev": "node --watch server.js",
-    "test:integration": "node --test --test-concurrency=1 integration/workflow-mongo.test.js integration/pending-student-email-mongo.test.js integration/canonical-identity-mongo.test.js",
+    "test:integration": "node --test --test-concurrency=1 integration/workflow-mongo.test.js integration/pending-student-email-mongo.test.js integration/canonical-identity-mongo.test.js integration/canonical-staff-invite-mongo.test.js",
     "test:browser": "node integration/browser-smoke.js"
   },
   "keywords": [],
