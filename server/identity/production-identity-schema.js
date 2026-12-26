@@ -24,6 +24,7 @@ const acceptanceReceipt=object({membershipId:id,identityId:id,acceptedAt:date,ac
 const changeReceipt=object({identityId:id,previousEmailRevision:integer(),newEmailRevision:integer(),previousSessionVersion:integer(),newSessionVersion:integer(),requestRevision:integer(),changedAt:date});
 const schemas={
  pilot_accounts:record({canonicalEmail:email,emailVerifiedAt:date,emailRevision:integer(),sessionVersion:integer(),disabled:bool,fence:integer(),...commonTime}),
+ pilot_owner_ceremonies:record({institutionId:id,email,ceremonyId:shortToken,handleDigest:hex64,state:enumString('prepared','claimed','completed','failed'),createdAt:date,expiresAt:date,consumedAt:nullable(date)},{seedCipher:string(256,'^[A-Za-z0-9_.:-]+$'),claimDigest:hex64}),
  pilot_credentials:record({identityId:id,active:bool,passwordHash,mfaCipher:string(256,'^[A-Za-z0-9_.:-]+$'),mfaKeyVersion:integer(1,1000000),lastStep:integer(-1),passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:shortToken,...commonTime}),
  pilot_passkeys:record({identityId:id,credentialId:tokenId,publicKey:string(2048,'^[A-Za-z0-9_-]+$'),rpID:string(253,'^[a-z0-9.-]+$'),counter:integer(0,4294967295),deviceType:enumString('singleDevice','multiDevice'),backedUp:bool,label:string(60),createdAt:date,lastUsedAt:nullable(date)}),
  pilot_owner_grants:record(relation),
@@ -37,7 +38,7 @@ const schemas={
  // Minimal structured audit only: no unrestricted narrative, raw address or credential fields.
  pilot_audit:record({institutionId:nullable(id),actorId:nullable(id),subjectId:nullable(id),event:enumString('owner_bootstrap','login','logout','session_revoked','staff_invite_issued','staff_invite_verified','staff_invite_accepted','staff_invite_revoked','student_reviewed','student_activated','email_change_started','email_change_completed','email_change_revoked','membership_revoked','password_changed','passkey_registered','passkey_revoked'),outcome:enumString('success','denied','failed'),createdAt:date}),
  pilot_rate_limits:record({keyHash:hex64,windowStart:date,hits:integer(0,1000000),expiresAt:date}),
- pilot_migration_marker:object({_id:enumString('canonical-pilot-v1'),schemaVersion:{bsonType:'int',enum:[1]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
+ pilot_migration_marker:object({_id:enumString('canonical-pilot-v2'),schemaVersion:{bsonType:'int',enum:[2]},schemaDigest:hex64,ownershipDigest:hex64,replicaSet:enumString('grsrs'),state:enumString('initializing','ready'),syntheticOnly:{bsonType:'bool',enum:[true]},createdAt:date,readyAt:nullable(date)})
 };
 if(Object.keys(CATALOG).join()!==Object.keys(schemas).join())throw Error('Pilot catalog contract mismatch');
 const ROLE_NAMES=Object.freeze({runtime:'grs_pilot_runtime',migration:'grs_pilot_schema_migrator'});
@@ -54,9 +55,15 @@ function stable(value){
  return value;
 }
 function equivalent(a,b){return JSON.stringify(stable(a))===JSON.stringify(stable(b));}
-function schemaDigest(){return createHash('sha256').update(JSON.stringify(stable({schemas,catalog:Object.entries(CATALOG).map(([name,indexes])=>[name,indexes.map(i=>({...i,key:Object.entries(i.key)}))]),permissions:Object.keys(CATALOG).map(k=>[k,runtimeActions(k)])}))).digest('hex');}
+function schemaDigest(){return createHash('sha256').update(JSON.stringify(stable({validators:Object.keys(schemas).map(name=>[name,validatorFor(name)]),catalog:Object.entries(CATALOG).map(([name,indexes])=>[name,indexes.map(i=>({...i,key:Object.entries(i.key)}))]),permissions:Object.keys(CATALOG).map(k=>[k,runtimeActions(k)])}))).digest('hex');}
 function validatorFor(collection){
  if(!Object.hasOwn(schemas,collection))throw Error('Pilot collection contract unavailable');
- return {$jsonSchema:structuredClone(schemas[collection])};
+ const validator={$jsonSchema:structuredClone(schemas[collection])};
+ if(collection==='pilot_owner_ceremonies')validator.$or=[
+  {state:'prepared',consumedAt:null,seedCipher:{$exists:true},claimDigest:{$exists:false}},
+  {state:'claimed',consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:true}},
+  {state:{$in:['completed','failed']},consumedAt:{$type:'date'},seedCipher:{$exists:false},claimDigest:{$exists:false}}
+ ];
+ return validator;
 }
 module.exports={validatorFor,schemaDigest,roleContract,ROLE_NAMES,equivalent};

@@ -9,7 +9,7 @@
     "rehearse:identity-migration": "node production-identity-migration-rehearsal.js --disposable-rehearsal",
     "test": "node --test test/*.test.js",
     "dev": "node --watch server.js",
-    "test:integration": "node --test --test-concurrency=1 integration/workflow-mongo.test.js integration/pending-student-email-mongo.test.js integration/canonical-identity-mongo.test.js integration/canonical-staff-invite-mongo.test.js integration/canonical-student-activation-mongo.test.js integration/canonical-email-change-mongo.test.js integration/canonical-staff-http-mongo.test.js integration/production-identity-migration-mongo.test.js integration/production-auth-mongo.test.js",
+    "test:integration": "node --test --test-concurrency=1 integration/workflow-mongo.test.js integration/pending-student-email-mongo.test.js integration/canonical-identity-mongo.test.js integration/canonical-staff-invite-mongo.test.js integration/canonical-student-activation-mongo.test.js integration/canonical-email-change-mongo.test.js integration/canonical-staff-http-mongo.test.js integration/production-identity-migration-mongo.test.js integration/production-auth-mongo.test.js integration/production-auth-http-mongo.test.js",
     "test:browser": "node integration/browser-smoke.js && node integration/canonical-staff-browser.js"
   },
   "keywords": [],

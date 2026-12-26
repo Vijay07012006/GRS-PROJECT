@@ -21,9 +21,9 @@ const currentAccount=(a,now)=>!!a&&a.disabled===false&&syntheticKey(a.canonicalE
 const safeSession=(s,now)=>!!s&&s.revokedAt===null&&s.createdAt instanceof Date&&s.expiresAt instanceof Date&&s.mfaVerifiedAt instanceof Date&&s.createdAt.valueOf()<=now&&s.mfaVerifiedAt.valueOf()<=now&&s.expiresAt.valueOf()>now&&s.expiresAt-s.createdAt===SESSION_TTL;
 // Canonical identity-specific encryption domain, separate from legacy staff/student MFA envelopes.
 const canonicalAad=identityId=>Buffer.from('grs:canonical-pilot-totp:v1:'+identityId,'utf8');
-function encryptSecret(secret,key,identityId){
+function encryptEnvelope(secret,key,aad){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
- cipher.setAAD(canonicalAad(identityId));
+ cipher.setAAD(aad);
  const encrypted=Buffer.concat([cipher.update(secret),cipher.final()]);
  return ['v1',iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),encrypted.toString('base64url')].join('.');
 }
@@ -31,21 +31,26 @@ function decodePart(value,size){
  if(typeof value!=='string'||! /^[A-Za-z0-9_-]+$/.test(value))deny();
  const buf=Buffer.from(value,'base64url');if(buf.length!==size||buf.toString('base64url')!==value)deny();return buf;
 }
-function decryptSecret(value,key,identityId){
+function decryptEnvelope(value,key,aad){
  if(typeof value!=='string')deny();const p=value.split('.');if(p.length!==4||p[0]!=='v1')deny();
- const decipher=createDecipheriv('aes-256-gcm',key,decodePart(p[1],12));decipher.setAAD(canonicalAad(identityId));decipher.setAuthTag(decodePart(p[2],16));
+ const decipher=createDecipheriv('aes-256-gcm',key,decodePart(p[1],12));decipher.setAAD(aad);decipher.setAuthTag(decodePart(p[2],16));
  return Buffer.concat([decipher.update(decodePart(p[3],20)),decipher.final()]);
 }
+const encryptSecret=(secret,key,identityId)=>encryptEnvelope(secret,key,canonicalAad(identityId));
+const decryptSecret=(value,key,identityId)=>decryptEnvelope(value,key,canonicalAad(identityId));
+const ceremonyAad=p=>Buffer.from(JSON.stringify(['grs:pilot-owner-ceremony:v2',String(p.institutionId),p.email,p.ceremonyId,p.createdAt.valueOf(),p.expiresAt.valueOf()]),'utf8');
 const eqDigest=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 // Unmounted canonical schema service: synthetic identities only, actual durable
 // sessions and transactional owner bootstrap. No request-provided actor flags.
-async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,rateKey,institutionPublicKey,mailboxPublicKey,clock=Date.now}={}){
- if(![sessionKey,mfaKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,rateKey].map(k=>k.toString('hex'))).size!==3||typeof clock!=='function')deny();
+async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,ceremonyKey,rateKey,institutionPublicKey,mailboxPublicKey,clock=Date.now}={}){
+ if(![sessionKey,mfaKey,ceremonyKey,rateKey].every(keyOK)||new Set([sessionKey,mfaKey,ceremonyKey,rateKey].map(k=>k.toString('hex'))).size!==4||typeof clock!=='function')deny();
  const verifyOwner=createOwnerProofVerifier({institutionPublicKey,mailboxPublicKey});
  await observed(connection,marker);
- const db=connection.db,sessionMaterial=Buffer.from(sessionKey),mfaMaterial=Buffer.from(mfaKey),rateMaterial=Buffer.from(rateKey);
+ const db=connection.db,sessionMaterial=Buffer.from(sessionKey),mfaMaterial=Buffer.from(mfaKey),ceremonyMaterial=Buffer.from(ceremonyKey),rateMaterial=Buffer.from(rateKey);
+ const ceremonySeedKey=createHmac('sha256',ceremonyMaterial).update('grs:pilot-owner-ceremony:seed-key:v2').digest();
+ const ceremonyHandleKey=createHmac('sha256',ceremonyMaterial).update('grs:pilot-owner-ceremony:handle-key:v2').digest();
  const dummyHash=await bcrypt.hash(random(),12);
- const setups=new Map();let disposed=false;
+ let disposed=false;
  const collection=n=>db.collection('pilot_'+n);
  const time=()=>{const now=clock();if(!nowOK(now))deny();return now;};
  async function ready(){if(disposed)deny();try{await assertReadyTarget(connection,marker);}catch{deny();}}
@@ -67,37 +72,51 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,rat
   }
   if(!row||!Number.isSafeInteger(row.hits)||row.hits>max)deny('THROTTLED');
  }
- function prune(now){for(const [h,p] of setups)if(now>=p.createdAt+PROOF_TTL){p.seed.fill(0);setups.delete(h);}}
  async function prepareOwner(request){
   if(!exact(request,['institutionId','email'])||!id(request.institutionId)||!syntheticKey(request.email))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-  await ready();const now=time();prune(now);await limit('owner-global','global',30,now);await limit('owner-email',request.email,6,now);
-  if(setups.size>=64)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-  const handle=Object.freeze({}),seed=randomBytes(20),ceremonyId=random();
-  setups.set(handle,{...request,seed,ceremonyId,createdAt:now});
-  // Internal private setup result only; future route must bind handle to a
-  // private server ceremony/session, never serialize it or expose the seed again.
-  return {handle,ceremonyId,setupKey:encodeBase32(seed)};
+  await ready();const now=time();await limit('owner-global','global',30,now);await limit('owner-email',request.email,6,now);
+  const handle=random(),seed=randomBytes(20),ceremonyId=random(),row={_id:oid(),institutionId:toId(request.institutionId),email:request.email,ceremonyId,handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',createdAt:new Date(now),expiresAt:new Date(now+PROOF_TTL),consumedAt:null};
+  try{
+   row.seedCipher=encryptEnvelope(seed,ceremonySeedKey,ceremonyAad(row));
+   await collection('owner_ceremonies').insertOne(row);
+   return {handle,ceremonyId,setupKey:encodeBase32(seed),expiresAt:row.expiresAt};
+  }catch{deny('OWNER_BOOTSTRAP_UNAVAILABLE');}finally{seed.fill(0);}
  }
  async function bootstrapOwner(handle,request){
-  const p=setups.get(handle);if(!p)deny('OWNER_BOOTSTRAP_UNAVAILABLE');setups.delete(handle);
+  if(!token(handle))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+  await ready();const now=time(),claimDigest=digest(ceremonyHandleKey,'owner-claim',random());
+  let p,seed,complete=false;
   try{
-   if(!exact(request,['approval','possession','password','authenticatorCode'])||!strongPassword(request.password)||!code(request.authenticatorCode))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-   await ready();const now=time();if(now>=p.createdAt+PROOF_TTL||!verifyOwner(request.approval,request.possession,p,now))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-   const step=matchedStep(p.seed,request.authenticatorCode,now);if(step===null)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
-   const identityId=oid(),institutionId=toId(p.institutionId),hash=await bcrypt.hash(request.password,12),cipher=encryptSecret(p.seed,mfaMaterial,String(identityId));
-   return await txn(async s=>{
-    const at=time();if(at>=p.createdAt+PROOF_TTL||!verifyOwner(request.approval,request.possession,p,at)||Math.abs(Math.floor(at/30000)-step)>1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   // Atomically claim and erase the durable encrypted seed. No retry after
+   // claim, even across adapters or crash. Return before-image to this call only.
+   p=await collection('owner_ceremonies').findOneAndUpdate({handleDigest:digest(ceremonyHandleKey,'owner-handle',handle),state:'prepared',expiresAt:{$gt:new Date(now)},consumedAt:null,seedCipher:{$exists:true}},{$set:{state:'claimed',consumedAt:new Date(now),claimDigest},$unset:{seedCipher:''}},{returnDocument:'before'});
+   if(!p||!exact(request,['approval','possession','password','authenticatorCode'])||!strongPassword(request.password)||!code(request.authenticatorCode))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   const expected={institutionId:String(p.institutionId),email:p.email,ceremonyId:p.ceremonyId,createdAt:p.createdAt.valueOf()};
+   if(p.expiresAt.valueOf()-p.createdAt.valueOf()!==PROOF_TTL||!verifyOwner(request.approval,request.possession,expected,now))deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   seed=decryptEnvelope(p.seedCipher,ceremonySeedKey,ceremonyAad(p));
+   const step=matchedStep(seed,request.authenticatorCode,now);if(step===null)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+   const identityId=oid(),institutionId=p.institutionId,hash=await bcrypt.hash(request.password,12),cipher=encryptSecret(seed,mfaMaterial,String(identityId));
+   const result=await txn(async s=>{
+    const at=time();
+    if(at>=p.expiresAt.valueOf()||!verifyOwner(request.approval,request.possession,expected,at)||Math.abs(Math.floor(at/30000)-step)>1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
+    const receipt=await collection('owner_ceremonies').updateOne({_id:p._id,handleDigest:p.handleDigest,ceremonyId:p.ceremonyId,institutionId,email:p.email,state:'claimed',claimDigest,consumedAt:new Date(now),createdAt:p.createdAt,expiresAt:p.expiresAt,seedCipher:{$exists:false}},{$set:{state:'completed'},$unset:{claimDigest:''}},{session:s});
+    if(receipt.modifiedCount!==1)deny('OWNER_BOOTSTRAP_UNAVAILABLE');
     const date=new Date(at),relation={institutionId,identityId,verifiedAt:date,active:true,revision:0,fence:0,createdAt:date,updatedAt:date};
-    // Unique global email and unique institution owner enforce the durable
-    // replay fence even across process restarts and parallel ceremonies.
     await collection('accounts').insertOne({_id:identityId,canonicalEmail:p.email,emailVerifiedAt:date,emailRevision:0,sessionVersion:0,disabled:false,fence:0,createdAt:date,updatedAt:date},{session:s});
     await collection('credentials').insertOne({_id:oid(),identityId,active:true,passwordHash:hash,mfaCipher:cipher,mfaKeyVersion:1,lastStep:step,passwordChangedAt:date,mfaConfiguredAt:date,passkeyHandle:random(),createdAt:date,updatedAt:date},{session:s});
     await collection('owner_grants').insertOne({_id:oid(),...relation},{session:s});
     await collection('owner_authorities').insertOne({_id:oid(),...relation,role:'InstitutionAdmin'},{session:s});
     await audit(s,'owner_bootstrap','success',at,identityId,institutionId,identityId);
-    return {status:'created',identityId:String(identityId),institutionId:p.institutionId};
-   }).catch(()=>deny('OWNER_BOOTSTRAP_UNAVAILABLE'));
-  }finally{p.seed.fill(0);}
+    return {status:'created',identityId:String(identityId),institutionId:String(institutionId)};
+   });
+   complete=true;return result;
+  }catch{deny('OWNER_BOOTSTRAP_UNAVAILABLE');}
+  finally{
+   seed?.fill(0);
+   // Failed claims are terminal. If this update is interrupted, claimed
+   // still cannot be used again and expires through the TTL index.
+   if(p&&!complete)await collection('owner_ceremonies').updateOne({_id:p._id,state:'claimed',claimDigest},{$set:{state:'failed'},$unset:{claimDigest:'',seedCipher:''}}).catch(()=>{});
+  }
  }
  async function credentials(email,pw,otp){
   let a,c;try{a=await collection('accounts').findOne({canonicalEmail:email});c=a&&await collection('credentials').findOne({identityId:a._id,active:true});}catch{deny();}
@@ -176,7 +195,7 @@ async function createCanonicalPilotAuth({connection,marker,sessionKey,mfaKey,rat
    await audit(s,'session_revoked','success',now,a._id,null,a._id);return {status:'revoked'};
   });
  }
- function dispose(){disposed=true;for(const p of setups.values())p.seed.fill(0);setups.clear();sessionMaterial.fill(0);mfaMaterial.fill(0);rateMaterial.fill(0);}
+ function dispose(){disposed=true;sessionMaterial.fill(0);mfaMaterial.fill(0);ceremonyMaterial.fill(0);ceremonySeedKey.fill(0);ceremonyHandleKey.fill(0);rateMaterial.fill(0);}
  return Object.freeze({prepareOwner,bootstrapOwner,login,currentSession,ownerContext,logout,revokeAll,dispose});
 }
 module.exports={createCanonicalPilotAuth,SESSION_TTL};

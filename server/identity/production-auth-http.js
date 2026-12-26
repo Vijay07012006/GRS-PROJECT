@@ -1,0 +1,90 @@
+'use strict';
+const express=require('express'),helmet=require('helmet'),{rateLimit}=require('express-rate-limit');
+const {timingSafeEqual}=require('node:crypto');
+const {exact}=require('./policy');
+const COOKIE=Object.freeze({session:'__Host-grs_pilot_session',csrf:'__Host-grs_pilot_csrf',ceremony:'__Host-grs_pilot_ceremony'});
+const cookieToken=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
+const denied=()=>Object.assign(new Error('REQUEST_REFUSED'),{code:'REQUEST_REFUSED'});
+function cookieValue(header,name){
+ if(header===undefined)return null;
+ if(typeof header!=='string'||header.length>4096)throw denied();
+ let found=null;
+ for(const chunk of header.split(';')){
+  const raw=chunk.trim(),at=raw.indexOf('='),key=at<0?raw:raw.slice(0,at).trim();
+  if(key!==name)continue;
+  const value=at<0?'':raw.slice(at+1);
+  if(at<0||raw.slice(0,at)!==name)throw denied();
+  if(found!==null||!cookieToken(value))throw denied();found=value;
+ }
+ return found;
+}
+function sessionToken(req){const token=cookieValue(req.get('cookie'),COOKIE.session);if(!token)throw denied();return token;}
+function csrfToken(req){
+ const cookie=cookieValue(req.get('cookie'),COOKIE.csrf),header=req.get('x-grs-csrf');
+ if(!cookie||!cookieToken(header)||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))throw denied();
+ return header;
+}
+function originContract(origin){
+ let u;try{u=new URL(origin);}catch{throw denied();}
+ if(u.origin!==origin||u.protocol!=='http:'||u.hostname!=='127.0.0.1'||!u.port||+u.port<1024||+u.port>65535||u.username||u.password)throw denied();
+ return u;
+}
+function options(httpOnly){return {httpOnly,secure:true,sameSite:'strict',path:'/'};}
+function clearSession(res){res.clearCookie(COOKIE.session,options(true));res.clearCookie(COOKIE.csrf,options(false));}
+// Real HTTP adapter intentionally mounted only by disposable integration.
+// Loopback HTTP transport is a test boundary; cookies remain Secure and no
+// production cleartext listener is enabled. Future production mount must use
+// exact TLS origin, independently reviewed proxy policy and auth config.
+function createCanonicalPilotHttp({core,origin}={}){
+ const target=originContract(origin);
+ if(!core||['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].some(k=>typeof core[k]!=='function'))throw denied();
+ const app=express();app.disable('x-powered-by');app.set('trust proxy',false);
+ app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'none'"],formAction:["'none'"]}},strictTransportSecurity:false}));
+ app.use((req,res,next)=>{
+  res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+  if(!['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||req.get('host')!==target.host||
+   req.get('forwarded')||req.get('x-forwarded-host')||req.get('x-forwarded-proto')||req.get('x-forwarded-for')||req.get('x-forwarded-port')||req.get('x-real-ip')||
+   req.get('x-grs-pilot')!=='1')return res.status(403).json({error:'REQUEST_REFUSED'});
+  const originHeader=req.get('origin'),site=req.get('sec-fetch-site');
+  if((site!==undefined&&site!=='same-origin')||(originHeader!==undefined&&originHeader!==origin)||
+   (!['GET','HEAD'].includes(req.method)&&originHeader!==origin))return res.status(403).json({error:'REQUEST_REFUSED'});
+  if(req.method==='POST'&&!req.is('application/json'))return res.status(415).json({error:'REQUEST_REFUSED'});
+  try{for(const name of Object.values(COOKIE))cookieValue(req.get('cookie'),name);}catch{return res.status(403).json({error:'REQUEST_REFUSED'});}
+  next();
+ });
+ app.use(express.json({limit:'8kb',strict:true}));
+ const limit=(max,windowMs)=>rateLimit({windowMs,limit:max,keyGenerator:()=> 'loopback-source',standardHeaders:'draft-8',legacyHeaders:false,passOnStoreError:false,message:{error:'THROTTLED'}});
+ app.use('/api/pilot',limit(150,60000));app.use(['/api/pilot/owner/prepare','/api/pilot/owner/complete','/api/pilot/login','/api/pilot/revoke-all'],limit(50,15*60000));
+ const reject=(res,e)=>res.status(e?.code==='THROTTLED'?429:e?.code==='REQUEST_REFUSED'?403:401).json({error:e?.code==='THROTTLED'?'THROTTLED':e?.code==='REQUEST_REFUSED'?'REQUEST_REFUSED':'AUTH_UNAVAILABLE'});
+ const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){reject(res,e);}};
+ app.post('/api/pilot/owner/prepare',wrap(async(req,res)=>{
+  const r=await core.prepareOwner(req.body);
+  res.cookie(COOKIE.ceremony,r.handle,{...options(true),maxAge:5*60000});
+  res.status(201).json({ceremonyId:r.ceremonyId,setupKey:r.setupKey,expiresAt:r.expiresAt});
+ }));
+ app.post('/api/pilot/owner/complete',wrap(async(req,res)=>{
+  const handle=cookieValue(req.get('cookie'),COOKIE.ceremony);if(!handle)throw denied();
+  res.clearCookie(COOKIE.ceremony,options(true));
+  const r=await core.bootstrapOwner(handle,req.body);
+  res.status(201).json({status:r.status,institutionId:r.institutionId});
+ }));
+ app.post('/api/pilot/login',wrap(async(req,res)=>{
+  const r=await core.login(req.body);
+  res.cookie(COOKIE.session,r.bearer,{...options(true),maxAge:8*60*60000});
+  res.cookie(COOKIE.csrf,r.csrf,{...options(false),maxAge:8*60*60000});
+  res.json({status:'authenticated',expiresAt:r.expiresAt});
+ }));
+ app.get('/api/pilot/session',wrap(async(req,res)=>{res.json(await core.currentSession(sessionToken(req)));}));
+ app.get('/api/pilot/context/:institutionId',wrap(async(req,res)=>{res.json(await core.ownerContext(sessionToken(req),req.params.institutionId));}));
+ app.post('/api/pilot/logout',wrap(async(req,res)=>{
+  if(!exact(req.body,[]))throw denied();
+  await core.logout(sessionToken(req),csrfToken(req));clearSession(res);res.json({status:'revoked'});
+ }));
+ app.post('/api/pilot/revoke-all',wrap(async(req,res)=>{
+  await core.revokeAll(sessionToken(req),csrfToken(req),req.body);clearSession(res);res.json({status:'revoked'});
+ }));
+ app.use((_req,res)=>res.status(404).json({error:'NOT_FOUND'}));
+ app.use((error,_req,res,_next)=>{res.status(error?.type==='entity.too.large'?413:400).json({error:'REQUEST_REFUSED'});});
+ return app;
+}
+module.exports={createCanonicalPilotHttp,COOKIE,cookieValue,originContract};

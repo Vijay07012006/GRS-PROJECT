@@ -14,6 +14,8 @@ test('every catalog collection has closed BSON validator; private credentials se
  for(const banned of ['passwordHash','mfaCipher','role','institutionId','passkeys'])assert(!Object.hasOwn(account,banned));
  assert.deepEqual(validatorFor('pilot_memberships').$jsonSchema.properties.role.enum,['Triage','Resolver','Supervisor','Auditor']);
  assert.equal(validatorFor('pilot_credentials').$jsonSchema.properties.passwordHash.maxLength,60);
+ assert.deepEqual(validatorFor('pilot_owner_ceremonies').$or.map(x=>x.state),['prepared','claimed',{$in:['completed','failed']}]);
+ assert(CATALOG.pilot_owner_ceremonies.some(i=>i.expireAfterSeconds===0));
  assert.equal(schemaDigest(),schemaDigest());assert.match(schemaDigest(),/^[a-f0-9]{64}$/);
  const name='grs_test_'+randomBytes(12).toString('hex'),runtime=roleContract(name,'runtime'),migration=roleContract(name,'migration');
  assert.deepEqual(runtime.privileges.find(p=>p.resource.collection==='pilot_migration_marker').actions,['find']);

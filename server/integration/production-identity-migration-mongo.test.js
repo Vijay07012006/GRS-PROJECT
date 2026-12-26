@@ -46,6 +46,12 @@ test('partial marker/foreign document refuses; executable fixed loopback command
   await assert.rejects(migrate(f.connection,f.marker),/refused/);
   assert.equal((await f.db.listCollections().toArray()).length,2);
   await f.db.collection('foreign_fixture').drop();
+  // Existing v1 namespace is rejected, never upgraded in place.
+  await f.db.createCollection('pilot_migration_marker');
+  await f.db.collection('pilot_migration_marker').insertOne({_id:'canonical-pilot-v1',schemaVersion:1});
+  await assert.rejects(migrate(f.connection,f.marker),/refused/);
+  assert.equal((await f.db.listCollections().toArray()).length,2);
+  await f.db.collection('pilot_migration_marker').drop();
   const result=await Promise.allSettled([migrate(f.connection,f.marker),migrate(f.connection,f.marker)]);
   assert.equal(result.filter(v=>v.status==='fulfilled').length,1);
   assert.equal(result.filter(v=>v.status==='rejected').length,1);

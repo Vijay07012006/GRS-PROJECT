@@ -17,7 +17,7 @@ test('migrated canonical authentication, independent owner proof, actual persist
   const {db,connection,marker}=fixture;
   await migrate(connection,marker);
   let now=Date.now(),school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519');
-  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
+  const config={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey,clock:()=>now};
   core=await createCanonicalPilotAuth(config);otherCore=await createCanonicalPilotAuth(config);
   const signature=(keys,payload)=>({payload,signature:sign(null,proofPayload(payload),keys.privateKey).toString('base64url')});
   async function prepare(institutionId,email){
@@ -39,15 +39,23 @@ test('migrated canonical authentication, independent owner proof, actual persist
   await assert.rejects(core.prepareOwner({institutionId:a,email:'real@example.org'}),deny);
   const bad=await prepare(a,emailA);
   await assert.rejects(core.bootstrapOwner(bad.setup.handle,{...bad.request,possession:bad.request.approval}),deny);
-  await assert.rejects(core.bootstrapOwner(bad.setup.handle,bad.request),deny);
+  await assert.rejects(otherCore.bootstrapOwner(bad.setup.handle,bad.request),deny);
+  const failed=await db.collection('pilot_owner_ceremonies').findOne({ceremonyId:bad.setup.ceremonyId});assert.equal(failed.state,'failed');assert(!Object.hasOwn(failed,'seedCipher'));
   assert.equal(await db.collection('pilot_accounts').countDocuments(),0);
   const expired=await prepare(a,emailA);now+=PROOF_TTL;
-  await assert.rejects(core.bootstrapOwner(expired.setup.handle,expired.request),deny);
+  await assert.rejects(otherCore.bootstrapOwner(expired.setup.handle,expired.request),deny);
+  const dead=await db.collection('pilot_owner_ceremonies').findOne({ceremonyId:expired.setup.ceremonyId});if(dead)assert.equal(dead.state,'prepared');
   const badOtp=await prepare(a,emailA);const codes=new Set([-1,0,1].map(delta=>totp(badOtp.seed,Math.floor(now/30000)+delta)));
   const wrongCode=Array.from({length:10},(_,i)=>String(i).repeat(6)).find(x=>!codes.has(x));
   await assert.rejects(core.bootstrapOwner(badOtp.setup.handle,{...badOtp.request,authenticatorCode:wrongCode}),deny);
   const ownerA=await prepare(a,emailA),ownerB=await prepare(b,emailB);
-  const accountA=await core.bootstrapOwner(ownerA.setup.handle,ownerA.request),accountB=await core.bootstrapOwner(ownerB.setup.handle,ownerB.request);
+  const prepared=await db.collection('pilot_owner_ceremonies').findOne({ceremonyId:ownerA.setup.ceremonyId});
+  assert.equal(prepared.state,'prepared');assert(!JSON.stringify(prepared).includes(ownerA.setup.handle));assert(!JSON.stringify(prepared).includes(ownerA.setup.setupKey));
+  const race=await Promise.allSettled([core.bootstrapOwner(ownerA.setup.handle,ownerA.request),otherCore.bootstrapOwner(ownerA.setup.handle,ownerA.request)]);
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+  const accountA=race.find(x=>x.status==='fulfilled').value,accountB=await otherCore.bootstrapOwner(ownerB.setup.handle,ownerB.request);
+  const receipt=await db.collection('pilot_owner_ceremonies').findOne({ceremonyId:ownerA.setup.ceremonyId});assert.equal(receipt.state,'completed');assert(!Object.hasOwn(receipt,'seedCipher'));assert(!Object.hasOwn(receipt,'claimDigest'));
+  await assert.rejects(db.collection('pilot_owner_ceremonies').updateOne({_id:receipt._id},{$set:{seedCipher:'invalid-fixture-envelope'}}),e=>e.code===121);
   assert.equal(accountA.status,'created');assert.equal(accountB.status,'created');
   await assert.rejects(core.bootstrapOwner(ownerA.setup.handle,ownerA.request),deny);
   const duplicate=await prepare(a,'duplicate@example.invalid');

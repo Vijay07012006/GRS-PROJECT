@@ -24,7 +24,7 @@ test('canonical auth rejects invalid or reused key material and unverifiable tar
  const school=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),a=randomBytes(32),b=randomBytes(32);
  let touched=false;
  const connection={readyState:1,name:'grs_production_pilot',host:'127.0.0.1',port:27029,getClient(){touched=true;throw Error('unexpected');}};
- const input={connection,marker:randomBytes(16).toString('hex'),sessionKey:a,mfaKey:b,rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey};
+ const input={connection,marker:randomBytes(16).toString('hex'),sessionKey:a,mfaKey:b,ceremonyKey:randomBytes(32),rateKey:randomBytes(32),institutionPublicKey:school.publicKey,mailboxPublicKey:mail.publicKey};
  await assert.rejects(createCanonicalPilotAuth({...input,rateKey:a}),/AUTH_UNAVAILABLE/);
  await assert.rejects(createCanonicalPilotAuth(input),/refused/);
  assert.equal(touched,false);
