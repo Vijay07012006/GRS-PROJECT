@@ -2,6 +2,7 @@
 // browser persistence, arbitrary URLs, token exports or mutation retries.
 import {securityRequest,securityReceipt,securityError,publicSecurityAction,endsSecuritySession} from '../src/workflow/canonical/securityProtocol.js';
 import {opaqueId,syntheticInvitationEmail} from '../src/workflow/canonical/staffInvitationProtocol.js';
+import {roleReceipt} from './workspace-roles.js';
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(v);
 const accountPath=/^\/api\/pilot\/account\/(prepare|verify|complete|revoke)$/;
@@ -47,5 +48,23 @@ export function createTransport({fetchImpl,onSessionChange,sessionCookie,account
    throw securityError(err?.code);
   }finally{securityBusy=false;}
  }
+ async function workspaceRoles(institutionId,{signal}={}){
+  if(!opaqueId(institutionId)||!current||signal?.aborted)throw Error('Unavailable');
+  const before=current,old=epoch,roles=[];
+  const valid=()=>!signal?.aborted&&old===epoch&&same(current,before)&&sessionCookie().token===before.csrf;
+  const check=()=>{if(!valid()){if(!signal?.aborted&&old===epoch)publish(null);throw Error('Unavailable');}};
+  const paths=[['owner','/api/pilot/context/'+institutionId,false],['staff','/api/pilot/memberships/context/'+institutionId+'/staff',true],['student','/api/pilot/memberships/context/'+institutionId+'/student',true]];
+  let refused=false;
+  for(const [kind,path,csrf] of paths){
+   check();const response=await call(path,'GET',undefined,signal,csrf?{'X-GRS-CSRF':before.csrf}:{}),value=await response.json();check();
+   if(response.ok!==true){
+    if([401,403].includes(response.status)&&exact(value,['error'])&&value.error==='AUTH_UNAVAILABLE'){refused=true;continue;}
+    throw Error('Unavailable');
+   }
+   roles.push(roleReceipt(kind,institutionId,before.identityId,value));
+  }
+  if(refused){const verified=await session(signal);check();if(!same(verified,before)){publish(null);throw Error('Unavailable');}}
+  check();return Object.freeze(roles);
+ }
  async function logout(signal){const before=current;if(!before)return false;try{const r=await call('/api/pilot/logout','POST',{},signal,{'X-GRS-CSRF':before.csrf}),v=await r.json();if(signal?.aborted||current!==before)return false;publish(null);return r.ok&&exact(v,['status'])&&v.status==='revoked';}catch{if(!signal?.aborted&&current===before)publish(null);return false;}}
- return Object.freeze({restore,login,logout,security,protectedAction,staff:(request,options)=>protectedAction(mapStaffRequest(request),options),account,hasCeremony:()=>accountCookie().present});}
+ return Object.freeze({restore,login,logout,security,protectedAction,workspaceRoles,staff:(request,options)=>protectedAction(mapStaffRequest(request),options),account,hasCeremony:()=>accountCookie().present});}
