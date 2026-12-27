@@ -1,0 +1,7 @@
+# Canonical grievance draft recovery
+
+The student grievance form retains its draft in React memory during the current verified school workspace. An interrupted or unconfirmed submission does not erase the title, category or description. The form blocks another submit after any ambiguous server or transport outcome; a successful explicit refresh of the authorized queue unlocks the form and reminds the student to check whether the grievance was already received. A confirmed submission clears the draft. The user may also clear it intentionally, and a school/session change unmounts the prior workspace. No local storage, session storage, database draft or automatic retry is introduced.
+
+This is a front-end recovery and duplicate-risk mitigation, not server-side exactly-once idempotency. The service remains the authority and a lost response may follow an actual commit. The protected queue must be reviewed before another deliberate submission.
+
+Local evidence: 58 frontend tests, lint, both preview builds, and real Mongo/Chromium grievance browser workflow passed (91 viewport states). The browser test uses one deterministic synthetic HTTP 503 response before the actual write handler, confirms that the visible draft is preserved, submission is blocked, the database is unchanged, refresh unlocks the form, and the next authorized submission works. An isolated browser reproduction also confirmed network abort handling. Real hosted acceptance is still pending.
