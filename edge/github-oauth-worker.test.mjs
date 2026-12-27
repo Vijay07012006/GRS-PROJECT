@@ -78,3 +78,20 @@ test('oversized or stalled native login form stream is cancelled before state/pr
   assert.equal(f.calls.token,0);assert.equal(f.calls.origin,0);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM oauth_attempt').get().n,0);
  }finally{await f.close();}
 });
+
+test('durable client stub never crosses request I/O scope',async()=>{
+ const f=await fixture();try{
+  let requestScope=0;const binding=f.env.GRS_OAUTH_STATE;
+  f.env.GRS_OAUTH_STATE={idFromName:binding.idFromName,get(id){
+   const scope=requestScope,stub=binding.get(id);
+   return {fetch(url,init){if(scope!==requestScope)throw Error('request scoped I/O refused');return stub.fetch(url,init);}};
+  }};
+  requestScope++;assert.equal((await f.call('/oauth/login')).status,200);
+  requestScope++;const state=await f.start();assert(state);
+  requestScope++;assert.equal((await f.callback(state)).status,303);
+  requestScope++;assert.equal((await f.call('/preview')).status,200);
+  requestScope++;const csrf=f.jar.get('__Host-grs_oauth_csrf');
+  assert.equal((await f.call('/oauth/logout',{method:'POST',headers:formHeaders,body:'csrf='+csrf})).status,303);
+  requestScope++;assert.equal((await f.call('/preview')).status,303);
+ }finally{await f.close();}
+});

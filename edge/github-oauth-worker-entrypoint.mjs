@@ -40,8 +40,11 @@ export function createGithubOAuthWorkerEntrypoint({assetManifest,cryptoImpl=glob
   try{const approved=manifest(assetManifest),{values,binding}=exactBindings(env);
    if(!binding||typeof binding.idFromName!=='function'||typeof binding.get!=='function')deny();
    const key=await fingerprint(values,cryptoImpl),policyDigest=values[5],id=binding.idFromName('grs-github-oauth-v1:'+policyDigest).toString();if(typeof id!=='string'||!HEX.test(id))deny();
-   if(bound){if(bound.key!==key||bound.id!==id)deny();}else bound=Object.freeze({key,id,promise:initialize(values,binding,approved,cryptoImpl,clock,fetchProvider,fetchOrigin)});
-   return await (await bound.promise)(request);
+   if(bound){if(bound.key!==key||bound.id!==id)deny();}else bound=Object.freeze({key,id});
+   // Durable Object stubs are request-scoped I/O in workerd. Retain only
+   // the exact binding fingerprint and namespace ID across requests;
+   // initialize the gate and its stub inside each current request.
+   return await (await initialize(values,binding,approved,cryptoImpl,clock,fetchProvider,fetchOrigin))(request);
   }catch{return unavailable();}
  }});
 }
