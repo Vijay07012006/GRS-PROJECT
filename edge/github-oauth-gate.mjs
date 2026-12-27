@@ -74,9 +74,13 @@ function sameOriginForm(request,origin){
 }
 async function form(request){const b=await deadline(signal=>bytes(request,256,signal),2000);try{return new TextDecoder('utf-8',{fatal:true}).decode(b);}finally{b.fill(0);}}
 function callbackQuery(u){
- const q=u.search.slice(1),parts=q.split('&');if(parts.length!==2||q.length>300||!/^[A-Za-z0-9_=&-]+$/.test(q))deny();
- const map=Object.create(null);for(const p of parts){const [k,v,...extra]=p.split('=');if(extra.length||!['code','state'].includes(k)||Object.hasOwn(map,k)||!v)deny();map[k]=v;}
- if(!/^[A-Za-z0-9_-]{1,128}$/.test(map.code||'')||!validToken(map.state))deny();return map;
+ // GitHub RFC 9207 issuer identification. Validate the provider exactly;
+ // never use a callback-controlled issuer to select a token endpoint.
+ const q=u.search.slice(1),parts=q.split('&');if(parts.length!==3||q.length>400)deny();
+ const map=Object.create(null);for(const part of parts){const [k,v,...extra]=part.split('=');if(extra.length||!['code','state','iss'].includes(k)||Object.hasOwn(map,k)||!v)deny();map[k]=v;}
+ let issuer;try{issuer=decodeURIComponent(map.iss);}catch{deny();}
+ if(issuer!=='https://github.com/login/oauth'||!/^[A-Za-z0-9_-]{1,128}$/.test(map.code||'')||!validToken(map.state))deny();
+ return {code:map.code,state:map.state};
 }
 function tokenShape(v){
  // GitHub newly registered apps require expiring user tokens. Exact

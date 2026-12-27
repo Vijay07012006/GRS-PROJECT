@@ -36,8 +36,9 @@ test('wrong account, surplus/omitted scope, missing scope header, extra provider
 test('callback malformed/duplicate query, forged cookie/state, GET logout, login attempts while owner active, expiry and state/code replay',async()=>{
  const f=await fixture();try{
   const state=await f.start();assert(state);const code=hex(10);
-  for(const path of ['/oauth/callback?code='+code+'&state='+state+'&state='+state,'/oauth/callback?code='+code+'&state=%'+state,'/oauth/callback?code='+code+'&state='+b64(randomBytes(32))])assert.equal((await f.call(path)).status,403);
-  assert.equal((await f.call('/oauth/callback?code='+code+'&state='+state,{cookies:false,headers:{cookie:'__Host-grs_oauth_state='+b64(randomBytes(32))}})).status,403);assert.equal(f.calls.token,0);
+  const base='/oauth/callback?code='+code+'&state='+state,issuer='&iss='+encodeURIComponent('https://github.com/login/oauth');
+  for(const path of [base,base+'&iss='+encodeURIComponent('https://other.invalid'),base+'&iss='+encodeURIComponent('https://github.com'),base+'&iss=%ZZ',base+issuer+issuer,base+issuer+'&unknown=x',base+issuer+'&state='+state,'/oauth/callback?code='+code+'&state=%'+state+issuer,'/oauth/callback?code='+code+'&state='+b64(randomBytes(32))+issuer])assert.equal((await f.call(path)).status,403);
+  assert.equal((await f.call(base+issuer,{cookies:false,headers:{cookie:'__Host-grs_oauth_state='+b64(randomBytes(32))}})).status,403);assert.equal(f.calls.token,0);
   assert.equal((await f.callback(state,code)).status,303);const existing=f.jar.header();
   assert.equal((await f.call('/oauth/start',{cookies:false,method:'POST',body:'start=1',headers:formHeaders})).status,403);assert.equal(f.jar.header(),existing);
   assert.equal((await f.call('/oauth/callback?code='+hex(10)+'&state='+b64(randomBytes(32)),{cookies:false})).status,403);assert.equal((await f.call('/preview')).status,200);

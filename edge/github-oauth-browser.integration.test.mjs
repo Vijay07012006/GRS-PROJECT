@@ -35,7 +35,7 @@ test('actual Chromium cross-site top-level PKCE callback and Strict session/logo
      if(req.method!=='GET'||!path.startsWith('/login/oauth/authorize?'))throw Error();
      const loc=new URL('https://'+providerHost+path);f.noteAuthorize(loc.href);
      const state=loc.searchParams.get('state');if(!/^[A-Za-z0-9_-]{43}$/.test(state||''))throw Error();
-     const callback=external+'/oauth/callback?code='+hex(10)+'&amp;state='+state;
+     const callback=external+'/oauth/callback?code='+hex(10)+'&amp;iss='+encodeURIComponent('https://github.com/login/oauth')+'&amp;state='+state;
      res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; frame-ancestors 'none'"});res.end('<!doctype html><title>Local synthetic OAuth mock</title><a href="'+callback+'">Authorize synthetic</a>');return;
     }
     if(h!==host||!path.startsWith('/')||path.startsWith('//'))throw Error();

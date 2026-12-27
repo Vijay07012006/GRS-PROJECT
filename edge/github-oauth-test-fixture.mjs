@@ -49,7 +49,7 @@ async function fixture(){
   const h=new Headers(headers);if(cookies&&jar.header())h.set('cookie',jar.header());const request=new Request(base+path,{method,headers:h,...(body===undefined?{}:{body})});const r=await app.fetch(request,env,ctx);if(apply)jar.apply(r);return r;
  }
  async function start(){const r=await call('/oauth/start',{method:'POST',body:'start=1',headers:{origin:external,'sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});if(r.status===303){const loc=r.headers.get('location');if(loc?.startsWith('https://github.com/')){lastAuthorize=new URL(loc);assert(lastAuthorize.searchParams.get('scope')===''&&lastAuthorize.searchParams.get('code_challenge_method')==='S256'&&lastAuthorize.searchParams.get('redirect_uri')===external+'/oauth/callback');return lastAuthorize.searchParams.get('state');}}return null;}
- const callback=(state,code=hex(10),opts={})=>call('/oauth/callback?code='+code+'&state='+state,opts);
+ const callback=(state,code=hex(10),opts={})=>call('/oauth/callback?code='+code+'&iss='+encodeURIComponent('https://github.com/login/oauth')+'&state='+state,opts);
  return {app,env,jar,behavior,calls,call,start,callback,rawSend,db,storage,policy,noteAuthorize:url=>{lastAuthorize=new URL(url);},advance:ms=>offset+=ms,close:async()=>{admission.dispose();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}};
 }
 const formHeaders={origin:external,'sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'};
