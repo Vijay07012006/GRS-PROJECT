@@ -23,6 +23,10 @@ Latest tested candidate: [104c91ad](https://github.com/Vijay07012006/GRS-PROJECT
 
 This is preview acceptance only. Production institutional identity verification, real canonical email, data governance, backup retention and recovery objectives, operational monitoring and separate release authorization are not established. No real school identities or records are permitted yet. Main remains unchanged until the stacked review and deployment effects are explicitly reviewed.
 
+### Workspace navigation and responsive presentation
+
+The workspace describes its current institution access state, shows role-specific verified actions, separates onboarding from the active workflow, and provides explicit navigation back to the school reference. Editing that reference clears the prior role and workflow view; the server still independently authorizes every operation. No school reference, membership or workflow data is persisted in browser storage. The compiled edge frontend was checked in an isolated browser with fictional response fixtures at 390, 768 and 1440 px. Actual database-backed browser acceptance remains an independent CI gate.
+
 ## Acceptance and release gates
 
 | Gate | Status |

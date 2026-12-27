@@ -11,44 +11,45 @@ import {roleCards,workspaceActionAllowed} from './workspace-roles.js';
 export function SignIn({client}){const [busy,setBusy]=useState(false),[error,setError]=useState(''),active=useRef(null);useEffect(()=>()=>active.current?.abort(),[]);async function submit(e){e.preventDefault();if(active.current)return;const f=e.currentTarget,v=Object.fromEntries(new FormData(f));for(const n of ['password','authenticatorCode'])f.elements.namedItem(n).value='';v.email=v.email.trim().toLowerCase();const c=new AbortController();active.current=c;setBusy(true);setError('');try{if(!await client.login(v,c.signal)&&!c.signal.aborted)setError('Sign-in could not be confirmed. Check your private credentials and use a fresh code.');}finally{delete v.password;delete v.authenticatorCode;if(!c.signal.aborted){active.current=null;setBusy(false);}}}return <section className="grs-card"><h2>Sign in</h2><p>Use an approved synthetic account and fresh authenticator code.</p>{error&&<p role="alert" className="grs-error">{error}</p>}<form className="grs-form" onSubmit={submit}><label>Account email<input type="email" name="email" autoComplete="username" required maxLength={254}/></label><label>Password<input type="password" name="password" autoComplete="current-password" required maxLength={72}/></label><label>Authenticator code<input type="password" name="authenticatorCode" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6}/></label><button className="grs-primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section>;}
 export function Workspace({client,epoch}){
  const [selection,setSelection]=useState(null),[workflow,setWorkflow]=useState(''),[school,setSchool]=useState(''),[roles,setRoles]=useState(null),[roleBusy,setRoleBusy]=useState(false),[roleError,setRoleError]=useState('');
- const roleRequest=useRef(null),statusRef=useRef(null),departmentRef=useRef(null);
+ const roleRequest=useRef(null),statusRef=useRef(null),departmentRef=useRef(null),operationRef=useRef(null);
  useEffect(()=>()=>{roleRequest.current?.abort();roleRequest.current=null;},[]);
  useEffect(()=>{if(roles!==null||roleError)statusRef.current?.focus();},[roles,roleError]);
- function changeSchool(value){roleRequest.current?.abort();roleRequest.current=null;setSchool(value);setRoles(null);setRoleBusy(false);setRoleError('');setSelection(null);}
+ useEffect(()=>{if(selection)operationRef.current?.focus();},[selection]);
+ function changeSchool(value){roleRequest.current?.abort();roleRequest.current=null;setSchool(value);setRoles(null);setRoleBusy(false);setRoleError('');setSelection(null);setWorkflow('');}
  async function checkRoles(){
   if(!opaqueId(school)||roleRequest.current)return;
   const c=new AbortController();roleRequest.current=c;setRoleBusy(true);setRoles(null);setRoleError('');setSelection(null);
   try{const result=await client.workspaceRoles(school,{signal:c.signal});if(!c.signal.aborted&&roleRequest.current===c)setRoles(result);}
-  catch{if(!c.signal.aborted&&roleRequest.current===c)setRoleError('Your school access could not be confirmed. Check the approved reference and try again when ready.');}
+  catch{if(!c.signal.aborted&&roleRequest.current===c)setRoleError('Your school access could not be confirmed. Check the approved reference and try again. If your private session ended, sign in again.');}
   finally{if(roleRequest.current===c){roleRequest.current=null;setRoleBusy(false);}}
  }
  function quickOpen(mode){
   if(!roles||!workspaceActionAllowed(roles,mode)||!opaqueId(school))return;
-  setWorkflow(mode);if(mode==='reviewer'){setSelection(null);return;}setSelection({institutionId:school,mode});
+  setWorkflow(mode);if(mode==='reviewer'){setSelection(null);departmentRef.current?.focus();return;}setSelection({institutionId:school,mode});
  }
  useEffect(()=>{if(workflow==='reviewer')departmentRef.current?.focus();},[workflow]);
  const names={'student-case':'Open my grievances','staff-case':'Open authorized casework','staff-issue':'Issue staff invitation','reviewer':'Review student eligibility'};
+ const workflowNames={student:'Student enrollment',reviewer:'Student eligibility review','staff-issue':'Staff invitation','staff-accept':'Staff invitation acceptance','student-case':'My grievances','staff-case':'Staff case queue / audit'};
  return <>
-  <section className="grs-card preview-workspace-card">
-   <h2>School workspace</h2>
-   <p>Open an approved school using its reference. Verify your current roles to see relevant shortcuts, or use the onboarding workflow if your membership is not yet active. The server independently authorizes every action.</p>
-   <form className="grs-form" onSubmit={e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.currentTarget));if(opaqueId(v.institutionId)&&(!['student','reviewer'].includes(v.mode)||opaqueId(v.departmentId)))setSelection(v);}}>
-    <label>Approved school reference<input name="institutionId" required pattern="[a-f0-9]{24}" maxLength={24} autoComplete="off" spellCheck={false} value={school} onChange={e=>changeSchool(e.target.value)}/></label>
-    <button type="button" className="grs-secondary" disabled={roleBusy||!opaqueId(school)} onClick={checkRoles}>{roleBusy?'Checking school access...':'Check my school access'}</button>
-    {roleBusy&&<p role="status">Verifying your memberships with the school service.</p>}
+  <section className="grs-card preview-workspace-card" aria-labelledby="school-workspace-heading">
+   <div className="preview-section-head"><div><p className="grs-eyebrow">Institution access</p><h2 id="school-workspace-heading" tabIndex={-1}>School workspace</h2><p>Verify your school membership to discover the actions available to your account. Every operation is independently authorized by the server.</p></div><span className="preview-context-badge">{roles===null?'Access not checked':roles.length===0?'No active role':`${roles.length} verified ${roles.length===1?'role':'roles'}`}</span></div>
+   <form className="grs-form preview-workspace-form" onSubmit={e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.currentTarget));if(opaqueId(v.institutionId)&&Object.hasOwn(workflowNames,v.mode)&&(!['student','reviewer'].includes(v.mode)||opaqueId(v.departmentId)))setSelection(v);}}>
+    <div className="preview-context-row"><div><label>Approved school reference<input name="institutionId" required pattern="[a-f0-9]{24}" maxLength={24} autoComplete="off" spellCheck={false} aria-describedby="school-reference-help" value={school} onChange={e=>changeSchool(e.target.value)}/></label><p id="school-reference-help" className="preview-field-hint">Use the 24-character reference provided by the approved institution process.</p></div>
+    <button type="button" className="grs-primary preview-verify-button" disabled={roleBusy||!opaqueId(school)} onClick={checkRoles}>{roleBusy?'Checking school access...':'Check my school access'}</button></div>
+    {roleBusy&&<p role="status" className="preview-field-hint">Verifying your memberships with the school service.</p>}
     {roleError&&<p role="alert" ref={statusRef} tabIndex={-1} className="grs-error">{roleError}</p>}
     {roles!==null&&<div className="preview-roles" ref={statusRef} tabIndex={-1}>
       <h3>Confirmed school roles</h3>
       {roles.length===0?<p role="status">No active role confirmed. If you were invited or need student enrollment, use the onboarding workflow below.</p>:<div className="preview-role-grid">{roles.map(role=><article className="preview-role-card" key={role}><span className="preview-role-badge">Verified</span><h4>{roleCards[role].title}</h4><p>{roleCards[role].description}</p><div className="preview-role-actions">{roleCards[role].actions.map(mode=><button key={mode} type="button" className="grs-secondary" onClick={()=>quickOpen(mode)}>{names[mode]}</button>)}</div></article>)}</div>}
       <p className="preview-role-note">Role evidence is current at the time of this check; opening a workflow does not grant authority.</p>
     </div>}
-    <div className="preview-workflow-divider"><h3>Onboarding &amp; workflow selection</h3><p>Use references shared through the approved institution process. To switch people, sign out and use that person's own account.</p></div>
-    <label>Workflow<select name="mode" required value={workflow} onChange={e=>setWorkflow(e.target.value)}><option value="">Select workflow</option><option value="student">Student enrollment</option><option value="reviewer">Student eligibility review</option><option value="staff-issue">Issue staff invitation</option><option value="staff-accept">Accept staff invitation</option><option value="student-case">My grievances</option><option value="staff-case">Staff case queue / audit</option></select></label>
-    {['student','reviewer'].includes(workflow)&&<label>Approved department reference<input ref={departmentRef} name="departmentId" required pattern="[a-f0-9]{24}" maxLength={24} autoComplete="off" spellCheck={false}/></label>}
-    <button className="grs-primary">Open selected workflow</button>
+    <div className="preview-workflow-divider"><div><p className="grs-eyebrow">Workspace navigation</p><h3>Onboarding &amp; workflow selection</h3><p>Use approved references to enroll, accept an invitation or open a workflow. To switch people, sign out first.</p></div>
+    <div className="preview-workflow-fields"><label>Workflow<select name="mode" required value={workflow} onChange={e=>setWorkflow(e.target.value)}><option value="">Select workflow</option><option value="student">Student enrollment</option><option value="reviewer">Student eligibility review</option><option value="staff-issue">Issue staff invitation</option><option value="staff-accept">Accept staff invitation</option><option value="student-case">My grievances</option><option value="staff-case">Staff case queue / audit</option></select></label>
+    {['student','reviewer'].includes(workflow)&&<label>Approved department reference<input ref={departmentRef} name="departmentId" required pattern="[a-f0-9]{24}" maxLength={24} autoComplete="off" spellCheck={false}/></label>}</div>
+    <button className="grs-secondary preview-open-button">Open selected workflow</button></div>
    </form>
   </section>
-  {selection&&<section key={`${selection.institutionId}:${selection.departmentId??''}:${selection.mode}`} className="preview-operation">{['student','reviewer'].includes(selection.mode)?<CanonicalStudentEnrollment pilotEnabled intent={selection.mode} sessionEpoch={epoch} transport={client.protectedAction} scope={{institutionId:selection.institutionId,departmentId:selection.departmentId}}/>:selection.mode.startsWith('staff-')&&selection.mode!=='staff-case'?<CanonicalStaffInvitation fixtureEnabled statusEnabled institutionId={selection.institutionId} intent={selection.mode==='staff-issue'?'issue':'accept'} sessionEpoch={epoch} transport={client.staff}/>:<CanonicalGrievances institutionId={selection.institutionId} kind={selection.mode==='student-case'?'student':'staff'} transport={client.protectedAction}/>}</section>}
+  {selection&&<section key={`${selection.institutionId}:${selection.departmentId??''}:${selection.mode}`} className="preview-operation" aria-labelledby="active-workflow-heading"><div className="preview-active-heading"><div><p className="grs-eyebrow">Current workflow</p><h2 id="active-workflow-heading" ref={operationRef} tabIndex={-1}>Open workflow: {workflowNames[selection.mode]}</h2></div><a className="grs-secondary" href="#school-workspace-heading">Back to school workspace</a></div>{['student','reviewer'].includes(selection.mode)?<CanonicalStudentEnrollment pilotEnabled intent={selection.mode} sessionEpoch={epoch} transport={client.protectedAction} scope={{institutionId:selection.institutionId,departmentId:selection.departmentId}}/>:selection.mode.startsWith('staff-')&&selection.mode!=='staff-case'?<CanonicalStaffInvitation fixtureEnabled statusEnabled institutionId={selection.institutionId} intent={selection.mode==='staff-issue'?'issue':'accept'} sessionEpoch={epoch} transport={client.staff}/>:<CanonicalGrievances institutionId={selection.institutionId} kind={selection.mode==='student-case'?'student':'staff'} transport={client.protectedAction}/>}</section>}
   <CanonicalSecurityPanel key={epoch} transport={client.security} sessionEpoch={epoch}/>
  </>;
 }
