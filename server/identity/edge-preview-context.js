@@ -4,7 +4,7 @@
 const {createHash,createHmac,randomBytes,generateKeyPairSync,timingSafeEqual}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {createEdgeQuotaQueue}=require('./edge-quota-queue');
-const {readEdgePreviewConfig,isEdgePreviewConfig,edgePreviewMaterial,DATABASE,APP_USER,MIGRATION_USER}=require('../config/edge-preview-config');
+const {readEdgePreviewConfig,readRenderEdgeMigrationConfig,isEdgePreviewConfig,edgePreviewMaterial,DATABASE,APP_USER,MIGRATION_USER}=require('../config/edge-preview-config');
 const {EDGE_CATALOG,MARKER,MARKER_ID,NONCE,QUOTA,NONCE_TTL_MS,edgeValidator,rolePlan,assertObservedEdgePrivileges,markerContract,assertMarker,assertObservedEdgeCatalog,quotaPlan,catalogDigest}=require('./edge-preview-catalog');
 const CONTEXT=new WeakMap(),DISPOSABLE=/^grs_edge_runtime_test_[a-f0-9]{24}$/,PORT=27029,CI_URI='mongodb://127.0.0.1:27029/?replicaSet=grsrs&directConnection=true&retryWrites=false&retryReads=false';
 const WC=Object.freeze({w:'majority',wtimeoutMS:3000}),OP_MS=3000;
@@ -94,6 +94,36 @@ async function migrateEdgePreview(env){
  let c;try{const config=readEdgePreviewConfig(env,'migration');c=await connect(config,'migration');return await initialize({config,connection:c,closed:false});}catch{refuse();}finally{await c?.close().catch(()=>{});}
 }
 async function verifyEdgePreviewMigration(env){let connection;try{const config=readEdgePreviewConfig(env,'migration');connection=await connect(config,'migration');const m={connection,config,closed:false};await principal(m);await marker(m);await observeCatalog(connection.db,true);return Object.freeze({status:'independently-observed-empty-ready',syntheticOnly:true,catalogDigest:catalogDigest(),releaseApproved:false});}catch{refuse();}finally{await connection?.close().catch(()=>{});}}
+// Dedicated provider-gated migration command; no runtime context, fixture, HTTP
+// listener or caller-supplied DB override. Preflight and inspection cannot write.
+async function runRenderEdgeMigration(env,operation){
+ let connection;
+ try{
+  const config=readRenderEdgeMigrationConfig(env,operation);
+  // Fresh authenticated primary selection, exact privilege and empty catalog
+  // before any write. Never substitute a secondary or relax driver options.
+  if(operation==='preflight'||operation==='init'){
+   for(let i=0;i<3;i++){
+    connection=await connect(config,'migration');
+    const m={config,connection,closed:false};await principal(m);
+    if((await connection.db.listCollections({},{nameOnly:true}).toArray()).length!==0)refuse();
+    await connection.close();connection=null;
+   }
+   if(operation==='preflight')return Object.freeze({status:'render-empty-primary-ready',syntheticOnly:true,releaseApproved:false});
+  }
+  if(operation==='init'){
+   connection=await connect(config,'migration');
+   const result=await initialize({config,connection,closed:false});
+   if(result.status!=='ready-contract'||result.syntheticOnly!==true||result.releaseApproved!==false)refuse();
+   await connection.close();connection=null;
+  }
+  // Separate physical connection after initialization, even when the platform
+  // starts a process only once. If the schema is partial, verification refuses.
+  connection=await connect(config,'migration');
+  const m={config,connection,closed:false};await principal(m);await marker(m);await observeCatalog(connection.db,true);
+  return Object.freeze({status:operation==='init'?'render-ready-independently-inspected':'independently-observed-empty-ready',syntheticOnly:true,catalogDigest:catalogDigest(),releaseApproved:false});
+ }catch{refuse();}finally{await connection?.close().catch(()=>{});}
+}
 async function ready(m){if(m.closed)refuse();await principal(m);await marker(m);if(m.fixture)await observeCatalog(m.connection.db);if(m.closed)refuse();}
 function meta(context,connection,origin){const m=CONTEXT.get(context);if(!m||m.closed||m.closing||m.connection!==connection||origin!==undefined&&origin!==m.config.externalOrigin)refuse();return m;}
 function isEdgePreviewContext(context,connection,origin){try{meta(context,connection,origin);return true;}catch{return false;}}
@@ -149,4 +179,4 @@ async function openDisposableEdgePreviewContext(){
   return {context,connection,config:configs.runtime,fixtureSigningPrivateKey:pair.privateKey,fixtureAccessAudience,async assertExistingMigrationRefused(){if(m.closed||ciBoundary()!==fixture.container)refuse();let previous;try{previous=await connect(configs.migration,'migration',fixture);const candidate={connection:previous,config:configs.migration,fixture,closed:false};await principal(candidate);await marker(candidate);try{await initialize(candidate);}catch(e){if(e?.message!=='EDGE_PREVIEW_CONTEXT_REFUSED')refuse();await marker(candidate);return true;}refuse();}finally{await previous?.close().catch(()=>{});}},async reopen(){if(m.closed||ciBoundary()!==fixture.container)refuse();let next;try{next=await connect(m.config,'runtime',fixture);const secondary={connection:next,config:m.config,fixture,closed:false};await ready(secondary);const token=issueContext(secondary);return {context:token,connection:next,config:m.config,close:()=>closeContext(token,secondary)};}catch{await next?.close().catch(()=>{});refuse();}},async close({drop=false}={}){if(m.closed||m.closing)return;m.closing=true;await m.quotaQueue.close();if(drop){try{if(ciBoundary()!==fixture.container)refuse();await ready(m);if(await connection.db.dropDatabase()!==true||(await connection.db.listCollections({},{nameOnly:true}).toArray()).length!==0)refuse();}catch{refuse();}finally{await closeContext(context,m);}}else await closeContext(context,m);}};
  }catch{await migration?.close().catch(()=>{});await connection?.close().catch(()=>{});refuse();}
 }
-module.exports={migrateEdgePreview,verifyEdgePreviewMigration,openEdgePreviewContext,openDisposableEdgePreviewContext,isEdgePreviewContext,assertEdgePreviewContext,edgePreviewConfig,edgePreviewContextMaterial,edgePreviewPolicy,edgePreviewAdmissionStores};
+module.exports={migrateEdgePreview,verifyEdgePreviewMigration,runRenderEdgeMigration,openEdgePreviewContext,openDisposableEdgePreviewContext,isEdgePreviewContext,assertEdgePreviewContext,edgePreviewConfig,edgePreviewContextMaterial,edgePreviewPolicy,edgePreviewAdmissionStores};
