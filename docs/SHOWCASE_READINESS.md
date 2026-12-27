@@ -17,6 +17,12 @@ Source commit: [531ba414](https://github.com/Vijay07012006/GRS-PROJECT/commit/53
 
 The [MongoDB and browser job](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/51975301726/job/160699202754) ran actual isolated Chromium and database flows, including role boundaries, responsive states and virtual authenticator challenges. These are controlled synthetic tests, not evidence of real mailbox delivery, real school enrollment, a hosted proxy contract, production backup recovery or release availability.
 
+## Hosted engineering acceptance (2026-12-27)
+
+Latest tested candidate: [104c91ad](https://github.com/Vijay07012006/GRS-PROJECT/commit/104c91ad84ba77a80ca67b9055fa111d7babff27), stacked draft [PR #8](https://github.com/Vijay07012006/GRS-PROJECT/pull/8) (base: PR #7). Exact-commit [engineering](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/52099229639) and [secret prevention](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/52099229712) workflows passed. The private hosted synthetic preview uses a reviewed signed ingress and isolated database. Human acceptance confirmed GitHub access, private operator access, first-time owner setup, synthetic mailbox proof, authenticator and owner sign-in, and server-confirmed institution-administrator membership. Direct-origin and unauthenticated asset access remained denied in the recorded rehearsal. The complete staff/student grievance flow has isolated CI evidence, but a new hosted human grievance walkthrough is still pending.
+
+This is preview acceptance only. Production institutional identity verification, real canonical email, data governance, backup retention and recovery objectives, operational monitoring and separate release authorization are not established. No real school identities or records are permitted yet. Main remains unchanged until the stacked review and deployment effects are explicitly reviewed.
+
 ## Acceptance and release gates
 
 | Gate | Status |
@@ -25,7 +31,7 @@ The [MongoDB and browser job](https://github.com/Vijay07012006/GRS-PROJECT/actio
 | Invitation expiry recovery | Verified on the exact source candidate; fresh human walkthrough pending |
 | Tenant-scoped case lifecycle and redacted auditing | Verified in isolated CI; real institutional authorization and privacy policies pending |
 | Browser responsiveness and accessibility regression | Automated representative viewport and interaction checks passed; independent real-device/assistive review pending |
-| Hosted canonical preview | Not released by this verification; exact ingress trust and authenticated Atlas principal/catalog checks remain prerequisites |
+| Hosted canonical preview | Private synthetic edge preview: ingress and isolated database verified; owner and institution-administrator acceptance completed; hosted grievance walkthrough pending |
 | Real provider email and recovery | Canonical preview captures synthetic codes only; live controlled delivery, sender verification and independent recovery procedure remain gates |
 | Backup/recovery and operational assurance | Synthetic rehearsal passed; hosted encrypted retention, recovery ownership, monitored incident response and actual recovery objectives remain unverified |
 | Real-school pilot and public showcase | Not approved; explicit release review and authorization required |

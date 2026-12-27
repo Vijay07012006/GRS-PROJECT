@@ -60,7 +60,7 @@ function response(status,body=null,{location,cookieLines=[],html=false,form=fals
 }
 const unavailable=()=>response(403,'{"error":"UNAVAILABLE"}');
 const page=(title,content)=>'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><main><h1>'+title+'</h1>'+content+'</main></html>';
-const loginPage=()=>response(200,page('Private synthetic preview','<p>Sign in with the approved GitHub account. No private GitHub permissions are requested.</p><form method="post" action="/oauth/start"><input type="hidden" name="start" value="1"><button type="submit">Continue with GitHub</button></form>'),{html:true,form:true,githubForm:true});
+const loginPage=()=>response(200,page('Private synthetic preview','<p>Sign in with the approved GitHub account. Private preview sessions last 15 minutes. If your session ended, sign in again and reopen the workspace or operator page; do not repeat account creation. No private GitHub permissions are requested.</p><form method="post" action="/oauth/start"><input type="hidden" name="start" value="1"><button type="submit">Continue with GitHub</button></form>'),{html:true,form:true,githubForm:true});
 const completePage=()=>response(200,page('Continue to private preview','<p>Continue using your private preview session.</p><a href="/oauth/account">Continue</a>'),{html:true});
 const accountPage=csrf=>response(200,page('Private preview session','<p>Your short-lived private preview session is active.</p><a href="/preview">Open GRS</a><form method="post" action="/oauth/logout"><input type="hidden" name="csrf" value="'+csrf+'"><button type="submit">Sign out of private preview</button></form>'),{html:true,form:true});
 function strictRequest(request,origin){
@@ -152,7 +152,7 @@ export async function createGithubOAuthGate({policy,clientId,clientSecret,approv
    }
    deny();
   }
-  const r=await current();if(r.ok!==true){if(request.method==='GET'&&!u.search&&['/','/preview','/access'].includes(path))return responseOr(response(303,null,{location:'/oauth/login'}));deny();}
+  const r=await current();if(r.ok!==true){if(request.method==='GET'&&!u.search&&['/','/preview','/access','/owner','/operator'].includes(path))return responseOr(response(303,null,{location:'/oauth/login'}));deny();}
   const end=expires(r,SESSION_TTL_MS),headers=new Headers(request.headers);if(canonical)headers.set('cookie',canonical);else headers.delete('cookie');
   const clean=new Request(request,{headers}),grant=Object.freeze({scope:'github-oauth-edge-admission'});GRANTS.set(grant,{gate,request:clean,issuedAt:now(),expiresAt:end});return Object.freeze({request:clean,grant});
  }catch{return responseOr(unavailable());}

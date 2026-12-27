@@ -8,6 +8,9 @@ test('actual OAuth Worker entrypoint + SQLite state + actual raw signed B2; PKCE
  const f=await fixture();try{
   const unsigned=await f.rawSend(backend+'/preview',{method:'GET',headers:new Headers()});assert.equal(unsigned.status,403);assert.equal(f.calls.dispatch,0);
   assert.equal((await f.call('/preview',{ctx:{access:{aud:'spoof',getIdentity:async()=>({email:'spoof@example.invalid'})}}})).status,303);assert.equal(f.calls.origin,0);
+  for(const path of ['/owner','/operator']){const denied=await f.call(path,{cookies:false});assert.equal(denied.status,303);assert.equal(denied.headers.get('location'),'/oauth/login');assert.equal(denied.headers.get('cache-control'),'no-store, private');}
+  for(const path of ['/owner?next=/operator','/api/pilot/session','/preview-assets/assets/index-fixture.js'])assert.equal((await f.call(path,{cookies:false})).status,403);
+  assert.equal((await f.call('/owner',{method:'POST',body:'ignored',cookies:false})).status,403);assert.equal(f.calls.origin,0);
   assert.equal((await f.call('/oauth/login')).status,200);
   assert.equal((await f.call('/oauth/start',{method:'GET'})).status,403);assert.equal((await f.call('/oauth/start',{method:'POST',body:'start=1',headers:{...formHeaders,origin:'https://other.invalid'}})).status,403);
   const state=await f.start();assert(state);const verifier=f.jar.get('__Host-grs_oauth_state');assert(verifier);
