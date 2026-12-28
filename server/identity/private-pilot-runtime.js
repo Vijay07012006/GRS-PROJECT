@@ -48,7 +48,7 @@ module.exports={openPrivateRuntime,authorizeHealth};
 // must bind reviewer public keys, proposal and exact provider policy.
 const {createHash,createPublicKey,verify}=require('node:crypto');
 const {proposalDigest,verifyIdentityReadiness}=require('./private-pilot-identity-readiness');
-const PROVIDER_GATES=new WeakMap(),PROVIDER_SCOPE='private-identity-provider-v8';
+const PROVIDER_GATES=new WeakMap(),PROVIDER_SCOPE='private-identity-provider-v8',OWNER_ACTIVATION_SCOPE='private-owner-activation-v8';
 const keyDigest=k=>createHash('sha256').update(k.export({type:'spki',format:'der'})).digest('hex');
 const reservationDigest=k=>createHash('sha256').update('grs:private-provider-reservation-key:v8:').update(k).digest('hex');
 const validHex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -61,6 +61,11 @@ function assertProviderRelease(approval,config,proposal,keys,reservationKey,now)
  if(!exact(approval,['payload','signature'])||typeof approval.signature!=='string'||! /^[A-Za-z0-9_-]{86}$/.test(approval.signature))refuse();
  const p=approval.payload,b=providerReleaseBytes(p),s=Buffer.from(approval.signature,'base64url');
  if(s.toString('base64url')!==approval.signature||p.proposalDigest!==proposalDigest(proposal)||p.issuedAt<proposal.issuedAt||p.issuedAt>now||p.expiresAt>proposal.expiresAt||now>=p.expiresAt||p.reservationKeyDigest!==reservationDigest(reservationKey)||p.registryKeyDigest!==keyDigest(keys.registry)||p.providerKeyDigest!==keyDigest(keys.provider)||p.securityKeyDigest!==keyDigest(keys.security)||[p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest].includes(keyDigest(config.releasePublicKey))||!verify(null,b,config.releasePublicKey,s))refuse();
+}
+const ownerActivationKeyDigest=key=>{if(!Buffer.isBuffer(key)||key.length!==32)refuse();return createHash('sha256').update('grs:private-owner-activation-key:v8:').update(key).digest('hex');};
+function ownerActivationBytes(p){
+ if(!exact(p,['scope','proposalDigest','providerDigest','mailboxKeyDigest','ceremonyKeyDigest','mfaKeyDigest','issuedAt','expiresAt'])||p.scope!==OWNER_ACTIVATION_SCOPE||![p.proposalDigest,p.providerDigest,p.mailboxKeyDigest,p.ceremonyKeyDigest,p.mfaKeyDigest].every(validHex)||new Set([p.mailboxKeyDigest,p.ceremonyKeyDigest,p.mfaKeyDigest]).size!==3||!Number.isSafeInteger(p.issuedAt)||!Number.isSafeInteger(p.expiresAt)||p.issuedAt<0||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>86400000)refuse();
+ return Buffer.from(JSON.stringify(['grs:private-owner-activation-release:v8',p.scope,p.proposalDigest,p.providerDigest,p.mailboxKeyDigest,p.ceremonyKeyDigest,p.mfaKeyDigest,p.issuedAt,p.expiresAt]));
 }
 async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval,policy,reservationKey,connect,clock=Date.now}={}){
  // Strict dedicated invocation; never accepted by health-only/legacy startup.
@@ -85,7 +90,18 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
   // Exact active institution and independent signer registry must be observed
   // before this candidate can dispatch. No callback-supplied "verified" flag.
   await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,now);
-  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,assertMailboxKeys(...keys){if(keys.some(k=>!Buffer.isBuffer(k)||k.length!==32||[config.activationKey,config.healthKey,config.marker,key.toString('hex')].includes(k.toString('hex'))))refuse();}});
+  const assertMailboxKeys=(...keys)=>{if(keys.some(k=>!Buffer.isBuffer(k)||k.length!==32||[config.activationKey,config.healthKey,config.marker,key.toString('hex')].includes(k.toString('hex'))))refuse();};
+  // Delivery authorization alone is NOT authority to create a school owner.
+  const assertOwnerActivation=async(receipt,materials,{session,write=false}={})=>{
+   await auth();
+   if(stablePolicy.mode!=='live'||!exact(receipt,['payload','signature'])||typeof receipt.signature!=='string'||! /^[A-Za-z0-9_-]{86}$/.test(receipt.signature)||!exact(materials,['mailbox','ceremony','mfa'])||write&&!session)refuse();
+   assertMailboxKeys(...Object.values(materials));const p=receipt.payload,b=ownerActivationBytes(p),sig=Buffer.from(receipt.signature,'base64url'),at=clock();
+   if(closed||p.proposalDigest!==proposalDigest(stableProposal)||p.providerDigest!==digest||p.issuedAt<stableProposal.issuedAt||p.issuedAt>at||p.expiresAt>stableApproval.payload.expiresAt||p.expiresAt<=at||p.mailboxKeyDigest!==ownerActivationKeyDigest(materials.mailbox)||p.ceremonyKeyDigest!==ownerActivationKeyDigest(materials.ceremony)||p.mfaKeyDigest!==ownerActivationKeyDigest(materials.mfa)||sig.toString('base64url')!==receipt.signature||!verify(null,b,config.releasePublicKey,sig))refuse();
+   // Recheck current registry within the actual transaction and fence both rows
+   // against concurrent school/signer changes before an owner grant is written.
+   const row=await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,at,{session,write});return {row,key:stableKeys.registry,now:at};
+  };
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,assertMailboxKeys,assertOwnerActivation});
  };
  try{
   // Verify release signature before connecting; afterward verify authenticated
@@ -99,17 +115,19 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
 function assertPrivateIdentityProviderGate(gate,digest,key){
  const stored=PROVIDER_GATES.get(gate);if(!stored||stored.digest!==digest||stored.keyDigest!==reservationDigest(key))refuse();return stored.authorize;
 }
-module.exports={...module.exports,openIdentityProviderBoundary,assertPrivateIdentityProviderGate,providerReleaseBytes,reservationDigest,PROVIDER_SCOPE};
+module.exports={...module.exports,openIdentityProviderBoundary,assertPrivateIdentityProviderGate,providerReleaseBytes,reservationDigest,PROVIDER_SCOPE,ownerActivationBytes,ownerActivationKeyDigest,OWNER_ACTIVATION_SCOPE};
 
 function providerRegistryDigest(institution,signer){
  if(!institution||!signer||institution.active!==true||signer.active!==true||signer.purpose!=='owner'||String(signer.institutionId)!==String(institution._id)||! /^[a-f0-9]{24}$/.test(String(institution._id))||! /^[a-f0-9]{24}$/.test(String(signer._id))||!Number.isSafeInteger(institution.revision)||institution.revision<0||!Number.isSafeInteger(signer.revision)||signer.revision<0||!validHex(signer.fingerprint))refuse();
  return createHash('sha256').update(JSON.stringify(['grs:private-provider-registry:v8',String(institution._id),institution.revision,String(signer._id),signer.revision,signer.fingerprint])).digest('hex');
 }
-async function assertProviderRegistry(db,policy,key,proposal,now){
+async function assertProviderRegistry(db,policy,key,proposal,now,{session,write=false}={}){
  const {Types:{ObjectId}}=require('mongoose'),institutionId=new ObjectId(policy.institutionId),fingerprint=keyDigest(key),encoded=key.export({type:'spki',format:'der'}).toString('base64url');
- const institution=await db.collection('pilot_institutions').findOne({_id:institutionId,active:true,disabledAt:null});
+ const institution=await db.collection('pilot_institutions').findOne({_id:institutionId,active:true,disabledAt:null},{session});
  const signers=db.collection('pilot_school_signers'),q={institutionId,purpose:'owner',active:true,disabledAt:null};
- const signer=await signers.findOne(q);
- if(!institution||!signer||await signers.countDocuments(q,{limit:2})!==1||signer.fingerprint!==fingerprint||signer.publicKey!==encoded||![institution.createdAt,institution.updatedAt,signer.createdAt,signer.updatedAt].every(d=>d instanceof Date&&Number.isFinite(d.valueOf())&&d.valueOf()<=now)||providerRegistryDigest(institution,signer)!==proposal.registryDigest)refuse();
+ const signer=await signers.findOne(q,{session});
+ if(!institution||!signer||await signers.countDocuments(q,{limit:2,session})!==1||signer.fingerprint!==fingerprint||signer.publicKey!==encoded||![institution.createdAt,institution.updatedAt,signer.createdAt,signer.updatedAt].every(d=>d instanceof Date&&Number.isFinite(d.valueOf())&&d.valueOf()<=now)||providerRegistryDigest(institution,signer)!==proposal.registryDigest)refuse();
+ if(write){for(const [name,row] of [['pilot_institutions',institution],['pilot_school_signers',signer]]){if(!Number.isSafeInteger(row.fence)||row.fence<0||row.fence>=Number.MAX_SAFE_INTEGER)refuse();const changed=await db.collection(name).updateOne({_id:row._id,active:true,revision:row.revision,fence:row.fence,disabledAt:null},{$inc:{fence:1},$set:{updatedAt:new Date(now)}},{session});if(changed.modifiedCount!==1)refuse();}}
+ return signer;
 }
 module.exports.providerRegistryDigest=providerRegistryDigest;
