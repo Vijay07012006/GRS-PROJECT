@@ -28,8 +28,12 @@ async function main(){
   });
   stage='compiled entry';await page.goto(origin+'/member-casework');await page.getByRole('button',{name:'Check access',exact:true}).click();await page.getByRole('heading',{name:'My grievances',exact:true}).waitFor();
   stage='responsive layout';for(const width of [320,390,768,1280]){await page.setViewportSize({width,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));}await page.setViewportSize({width:390,height:844});
-  stage='controlled submission';await page.getByLabel('Title',{exact:true}).fill(row.title);await page.getByLabel('Category',{exact:true}).selectOption(row.category);await page.getByLabel('Description',{exact:true}).fill(row.description);
-  await page.getByRole('button',{name:'Submit grievance',exact:true}).click();await page.getByRole('heading',{name:row.title,exact:true}).waitFor();assert(created);assert.equal(external,0);assert.equal(errors,0);assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);assert(!await page.evaluate(()=>document.cookie.includes('__Host-grs_real_member_session=')));
+  const form=page.locator('.grs-case-submit');
+  stage='submission title';await form.locator('input[name="title"]').fill(row.title);
+  stage='submission category';await form.locator('select[name="category"]').selectOption(row.category);
+  stage='submission description';await form.locator('textarea[name="description"]').fill(row.description);
+  stage='submission HTTP';const [response]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/pilot/grievances/'+school+'/student/cases'&&r.request().method()==='POST'),form.getByRole('button',{name:'Submit grievance',exact:true}).click()]);assert.equal(response.status(),201);
+  stage='submission confirmed detail';await page.getByRole('heading',{name:row.title,exact:true}).waitFor();assert(created);assert.equal(external,0);assert.equal(errors,0);assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);assert(!await page.evaluate(()=>document.cookie.includes('__Host-grs_real_member_session=')));
   console.log('PRIVATE_CASEWORK_BROWSER_OK');
  }finally{await browser.close();}
 }
