@@ -85,7 +85,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
   // Exact active institution and independent signer registry must be observed
   // before this candidate can dispatch. No callback-supplied "verified" flag.
   await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,now);
-  return Object.freeze({collection:db.collection('pilot_rate_limits'),now});
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,assertMailboxKeys(...keys){if(keys.some(k=>!Buffer.isBuffer(k)||k.length!==32||[config.activationKey,config.healthKey,config.marker,key.toString('hex')].includes(k.toString('hex'))))refuse();}});
  };
  try{
   // Verify release signature before connecting; afterward verify authenticated
