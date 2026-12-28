@@ -22,10 +22,11 @@ test('eligibility is independently signed, purpose-bound and matches stable pend
  assert.throws(()=>eligibilityPayload({...base,email:'real@example.org'}),/refused/);
 });
 test('explicit disposable delivery refuses non-reserved addresses/purpose and unknown outcomes; no default auth capability',async()=>{
- const payload={email:'mailbox@example.invalid',purpose:'student-email-verification',otp:String(17).padStart(6,'0'),expiresAt:Date.now()+1000};
+ const payload={email:'mailbox@example.invalid',institutionId:id(),requestId:randomBytes(24).toString('hex'),purpose:'student-email-verification',otp:String(17).padStart(6,'0'),expiresAt:Date.now()+1000};
  let calls=0;const transport=createMembershipCapture(async()=>{calls++;return true;});
  assert.deepEqual(await transport.send({...payload,email:'real@example.org'}),{status:'rejected'});
  assert.deepEqual(await transport.send({...payload,purpose:'owner'}),{status:'rejected'});
+ for(const change of [{institutionId:undefined},{institutionId:'wrong'},{requestId:undefined},{requestId:id()},{extra:true}])assert.deepEqual(await transport.send({...payload,...change}),{status:'rejected'});
  assert.equal(calls,0);assert.deepEqual(await transport.send(payload),{status:'accepted'});assert.equal(calls,1);
  assert.deepEqual(await createMembershipCapture(()=>{throw Error('failed');}).send(payload),{status:'unknown'});
  assert.throws(()=>createPilotMemberships({material:randomBytes(32),delivery:{send:async()=>({status:'accepted'})}}),/refused/);

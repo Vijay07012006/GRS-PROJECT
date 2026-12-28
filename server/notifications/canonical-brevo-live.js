@@ -4,6 +4,7 @@ const {normalizeStaffEmail}=require('../identity/policy');
 const {ENDPOINT}=require('../config/production-email-config');
 const {assertPrivateIdentityProviderGate}=require('../identity/private-pilot-runtime');
 const PURPOSE='mailbox-owner-possession',DAY=86400000,TIMEOUT=10000,MAX_DAILY=3;
+const LIVE_MAILBOX=new WeakMap();
 const HEX=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const refuse=()=>{throw Error('Private provider unavailable');};
@@ -43,7 +44,7 @@ function createCanonicalBrevoDelivery({gate,policy,apiKey,reservationKey,fetchIm
  const policyDigest=providerPolicyDigest(policy);const stable=Object.freeze({...policy});
  if(typeof apiKey!=='string'||apiKey.length<20||apiKey.length>256||! /^[\x21-\x7e]+$/.test(apiKey)||!Buffer.isBuffer(reservationKey)||reservationKey.length!==32||typeof fetchImpl!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>TIMEOUT)refuse();
  const authorize=assertPrivateIdentityProviderGate(gate,policyDigest,reservationKey),key=Buffer.from(reservationKey);
- return Object.freeze({async send(message){
+ const delivery=Object.freeze({async send(message){
   if(!exact(message,['email','institutionId','purpose','otp','requestId','expiresAt'])||message.email!==stable.recipient||message.institutionId!==stable.institutionId||message.purpose!==stable.purpose||typeof message.otp!=='string'||! /^\d{6}$/.test(message.otp)||typeof message.requestId!=='string'||! /^[a-f0-9]{48}$/.test(message.requestId)||!Number.isSafeInteger(message.expiresAt))return {status:'rejected'};
   // The runtime capability independently rechecks exact live authorization,
   // principal, marker, certificates, policy and registry for every attempt.
@@ -63,5 +64,9 @@ function createCanonicalBrevoDelivery({gate,policy,apiKey,reservationKey,fetchIm
    return {status:'unknown'};
   }catch{return {status:'unknown'};}finally{clearTimeout(timer);}
  }});
+ if(stable.mode==='live')LIVE_MAILBOX.set(delivery,Object.freeze({institutionId:stable.institutionId,email:stable.recipient,policyDigest,authorize}));
+ return delivery;
 }
-module.exports={providerPolicyDigest,readCanonicalProviderConfig,reserveDeliveryAttempt,createCanonicalBrevoDelivery};
+// Only a real, exact-policy adapter minted by the signed provider boundary.
+function assertCanonicalOwnerMailboxDelivery(delivery){const scope=LIVE_MAILBOX.get(delivery);if(!scope)refuse();return scope;}
+module.exports={providerPolicyDigest,readCanonicalProviderConfig,reserveDeliveryAttempt,createCanonicalBrevoDelivery,assertCanonicalOwnerMailboxDelivery};

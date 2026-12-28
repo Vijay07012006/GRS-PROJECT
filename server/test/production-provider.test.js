@@ -63,5 +63,8 @@ test('authenticated production principal proof requires exact observed effective
   await assert.rejects(assertAuthenticatedPilotPrincipal({...connection,getClient:()=>({options:{srvHost:host,tls:false,credentials:{username:plan.user,source:'admin'}}})},{host,kind}),/refused/);
   for(const opts of [{srvHost:'foreign.example.mongodb.net',tls:true,credentials:{username:plan.user,source:'admin'}},{srvHost:host,tls:true,credentials:{username:'unexpected',source:'admin'}},{srvHost:host,tls:true,credentials:{username:plan.user,source:'other'}}])await assert.rejects(assertAuthenticatedPilotPrincipal({...connection,getClient:()=>({options:opts})},{host,kind}),/refused/);
   assert.equal(calls.length,2);
+  await assert.rejects(assertAuthenticatedPilotPrincipal(connection,{host,kind,expectedReplicaSet:'unexpected-rs'}),/refused/);
+  assert.equal(calls.length,3);
+  assert.equal((await assertAuthenticatedPilotPrincipal(connection,{host,kind,expectedReplicaSet:'fixture-rs'})).status,'observed');
  }
 });

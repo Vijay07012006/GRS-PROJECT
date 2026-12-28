@@ -18,7 +18,7 @@ async function openPrivateRuntime(env,{connect,clock=Date.now}={}){
  const config=readPrivatePilotConfig(env,'runtime'),verified=await connectVerifiedPilot(config,'runtime',connect?{connect}:{});
  const {connection,replicaSet}=verified;
  async function ready(recheck=true){
-  if(recheck)await assertAuthenticatedPilotPrincipal(connection,{host:config.host,kind:'runtime'});
+  if(recheck)await assertAuthenticatedPilotPrincipal(connection,{host:config.host,kind:'runtime',expectedReplicaSet:replicaSet});
   const now=clock();if(!Number.isSafeInteger(now)||now<0)refuse();
   const marker=await connection.db.collection(MARKER).findOne({_id:MARKER_ID});
   if(await connection.db.collection(MARKER).countDocuments({},{limit:2})!==1)refuse();
@@ -76,7 +76,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
  let stableKeys;try{if(!exact(keys,['registry','provider','security'])||Object.values(keys).some(k=>k?.type!=='public'||k.asymmetricKeyType!=='ed25519'))refuse();stableKeys=Object.freeze(Object.fromEntries(['registry','provider','security'].map(kind=>[kind,createPublicKey({key:keys[kind].export({type:'spki',format:'der'}),format:'der',type:'spki'})])));}catch{key.fill(0);refuse();}
  const auth=async()=>{
   if(closed)refuse();const now=clock();if(!Number.isSafeInteger(now)||now<0)refuse();
-  await assertAuthenticatedPilotPrincipal(verified.connection,{host:config.host,kind:'runtime'});
+  await assertAuthenticatedPilotPrincipal(verified.connection,{host:config.host,kind:'runtime',expectedReplicaSet:verified.replicaSet});
   const db=verified.connection.db,anchor=await db.collection(MARKER).findOne({_id:MARKER_ID});
   if(await db.collection(MARKER).countDocuments({},{limit:2})!==1)refuse();
   assertMarker(anchor,config,verified.replicaSet,'ready',now);
@@ -85,7 +85,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
   // Exact active institution and independent signer registry must be observed
   // before this candidate can dispatch. No callback-supplied "verified" flag.
   await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,now);
-  return Object.freeze({collection:db.collection('pilot_rate_limits'),now});
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,assertMailboxKeys(...keys){if(keys.some(k=>!Buffer.isBuffer(k)||k.length!==32||[config.activationKey,config.healthKey,config.marker,key.toString('hex')].includes(k.toString('hex'))))refuse();}});
  };
  try{
   // Verify release signature before connecting; afterward verify authenticated
