@@ -105,7 +105,9 @@ test('private owner activation uses real disposable Mongo transactions and stric
   // Duplicate attempts race on the same ceremony; transaction fences and unique
   // indexes permit exactly one identity, grant and proof consumption.
   const results=await Promise.all([request(activationServer,'/api/pilot/owner/complete',body,proofHeaders),request(activationServer,'/api/pilot/owner/complete',body,proofHeaders)]);assert.equal(results.filter(r=>r.status===200).length,1);assert.deepEqual(results.find(r=>r.status===200).body,{status:'created'});
-  for(const n of ['accounts','credentials','owner_grants','owner_authorities','audit'])assert.equal(await f.db.collection('pilot_'+n).countDocuments(),1);
+  for(const n of ['accounts','credentials','owner_grants','owner_authorities'])assert.equal(await f.db.collection('pilot_'+n).countDocuments(),1);
+  assert.equal(await f.db.collection('pilot_audit').countDocuments({institutionId:institution._id,event:'owner_bootstrap',outcome:'success'}),1);
+  assert.equal(await f.db.collection('pilot_audit').countDocuments({event:'registry_governance',outcome:'success'}),3);
   assert.equal((await f.db.collection('pilot_owner_mailbox_proofs').findOne({ceremonyId:prepared.ceremonyId})).state,'consumed');assert.equal((await f.db.collection('pilot_owner_ceremonies').findOne({ceremonyId:prepared.ceremonyId})).state,'completed');
   assert.equal((await request(activationServer,'/api/pilot/owner/complete',body,proofHeaders)).status,403);await new Promise(resolve=>activationServer.close(resolve));activationServer=null;
   // Real private owner session routes use the same persisted account and MFA,
