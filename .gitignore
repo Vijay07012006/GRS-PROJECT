@@ -30,3 +30,5 @@ deploy.md
 client/dist-demo/
 client/dist-preview/
 client/dist-edge-preview/
+
+client/dist-private-casework/

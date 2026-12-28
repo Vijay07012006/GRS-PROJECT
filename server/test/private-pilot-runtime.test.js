@@ -109,7 +109,7 @@ test('separate reviewed provider boundary rechecks marker, authenticated role, s
  const env={...f.runtime,GRS_CANONICAL_PILOT_MODE:'private-provider-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_PROVIDER_CANDIDATE_V8'};
  assert.throws(()=>readPrivatePilotConfig(env,'runtime'),/refused/);
  function review(policy){
-  const proposal={scope:IDENTITY_SCOPE,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,approvalId:init.approvalId,registryDigest:providerRegistryDigest(institution,signer),providerDigest:providerPolicyDigest(policy),privacyDigest:hex(),issuedAt:f.now,expiresAt:f.now+600000};
+  const proposal={scope:IDENTITY_SCOPE,schemaVersion:VERSION,catalogDigest:init.catalogDigest,bindingDigest:init.bindingDigest,origin:f.origin,approvalId:init.approvalId,registryDigest:providerRegistryDigest(institution,signer,signer.purpose),providerDigest:providerPolicyDigest(policy),privacyDigest:hex(),issuedAt:f.now,expiresAt:f.now+600000};
   const receipts=Object.fromEntries(Object.entries(PURPOSES).map(([k,v])=>{const payload={purpose:v.purpose,claim:v.claim,proposalDigest:proposalDigest(proposal),recordDigest:proposal[v.digest],issuedAt:f.now,expiresAt:f.now+600000};return [k,{payload,signature:sign(null,evidenceBytes(payload),pair[k].privateKey).toString('base64url')}];}));
   const payload={scope:PROVIDER_SCOPE,proposalDigest:proposalDigest(proposal),registryKeyDigest:fp(keys.registry),providerKeyDigest:fp(keys.provider),securityKeyDigest:fp(keys.security),reservationKeyDigest:reservationDigest(reservationKey),issuedAt:f.now,expiresAt:f.now+600000};
   return {proposal,receipts,keys,approval:{payload,signature:sign(null,providerReleaseBytes(payload),f.keys.privateKey).toString('base64url')},policy,reservationKey,connect:runtimeConnect,clock:()=>now};
@@ -215,4 +215,21 @@ test('separate reviewed provider boundary rechecks marker, authenticated role, s
  }finally{activation?.dispose();await activationBoundary.close();}
  const sandboxPolicy={...policy,mode:'sandbox'},sandbox=await openIdentityProviderBoundary(env,review(sandboxPolicy));
  try{const delivery=createCanonicalBrevoDelivery({...opts,gate:sandbox.gate,policy:sandboxPolicy,fetchImpl:async(url,req)=>{assert.equal(url,ENDPOINT);assert.equal(JSON.parse(req.body).headers['X-Sib-Sandbox'],'drop');return {status:201};}});assert.deepEqual(await delivery.send({...msg,requestId:randomBytes(24).toString('hex')}),{status:'sandbox_validated'});await assert.rejects(createPrivateOwnerMailboxChallenge({delivery,material,ceremonyKey}),/unavailable/);assert.throws(()=>createCanonicalBrevoDelivery({...opts,gate:sandbox.gate}),/refused/);}finally{await sandbox.close();}
+ // Membership mail is independently signed and cannot provision an account,
+ // grant a role, or reuse the owner/account delivery adapter.
+ const {assertCanonicalMembershipDelivery,assertCanonicalAccountDelivery,assertCanonicalOwnerMailboxDelivery}=require('../notifications/canonical-brevo-live');
+ signer.purpose='provisioning';
+ for(const purpose of ['staff-invite-email-verification','student-email-verification']){
+  const scoped={...policy,purpose},boundary=await openIdentityProviderBoundary(env,review(scoped));let calls=0;
+  try{
+   const delivery=createCanonicalBrevoDelivery({...opts,policy:scoped,gate:boundary.gate,fetchImpl:async(_url,req)=>{calls++;const body=JSON.parse(req.body);assert.equal(body.to[0].email,scoped.recipient);assert.match(body.subject,/membership mailbox/);return {status:201};}});
+   assert.equal(assertCanonicalMembershipDelivery(delivery).purpose,purpose);
+   assert.throws(()=>assertCanonicalAccountDelivery(delivery));assert.throws(()=>assertCanonicalOwnerMailboxDelivery(delivery));
+   const message={...msg,purpose,requestId:randomBytes(24).toString('hex'),expiresAt:now+600000};
+   for(const delta of [{purpose:'staff-account'},{email:'other@'+domain},{institutionId:new ObjectId().toString()},{expiresAt:now+600001}])assert.deepEqual(await delivery.send({...message,...delta}),{status:'rejected'});
+   assert.equal(calls,0);assert.deepEqual(await delivery.send(message),{status:'provider_accepted'});assert.deepEqual(await delivery.send(message),{status:'duplicate_or_quota'});assert.equal(calls,1);
+   wrongSigner=true;assert.deepEqual(await delivery.send({...message,requestId:randomBytes(24).toString('hex')}),{status:'authorization_unavailable'});wrongSigner=false;assert.equal(calls,1);
+  }finally{await boundary.close();}
+ }
+
 });

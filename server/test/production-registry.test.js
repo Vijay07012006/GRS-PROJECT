@@ -22,3 +22,13 @@ test('registry strict catalog forbids duplicate active purpose, historical key r
  assert.equal(validatorFor('pilot_school_signers').$or.length,2);
  assert.deepEqual(validatorFor('pilot_migration_marker').$jsonSchema.properties.schemaVersion.enum,[8]);
 });
+
+test('private registry commands are scoped to a certified database binding and do not accept an unbound signature',()=>{
+ const {privateGovernanceBytes}=require('../identity/production-registry'),{verify}=require('node:crypto');
+ const payload={action:'register-school',institutionId:oid(),departmentId:null,purpose:null,publicKey:null,label:'Fictional private school',expectedRevision:null,commandId:token(),issuedAt:1,expiresAt:1+COMMAND_TTL};
+ const keys=generateKeyPairSync('ed25519'),a=randomBytes(32).toString('hex'),b=randomBytes(32).toString('hex'),signature=sign(null,privateGovernanceBytes(payload,a),keys.privateKey);
+ assert(verify(null,privateGovernanceBytes(payload,a),keys.publicKey,signature));
+ assert(!verify(null,privateGovernanceBytes(payload,b),keys.publicKey,signature));
+ assert(!verify(null,governancePayload(payload),keys.publicKey,signature));
+ assert.throws(()=>privateGovernanceBytes(payload,'invalid'));
+});

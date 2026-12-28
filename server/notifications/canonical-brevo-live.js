@@ -4,8 +4,9 @@ const {normalizeStaffEmail}=require('../identity/policy');
 const {ENDPOINT}=require('../config/production-email-config');
 const {assertPrivateIdentityProviderGate}=require('../identity/private-pilot-runtime');
 const PURPOSE='mailbox-owner-possession',DAY=86400000,TIMEOUT=10000,MAX_DAILY=3;
-const LIVE_MAILBOX=new WeakMap(),LIVE_ACCOUNT=new WeakMap();
+const LIVE_MAILBOX=new WeakMap(),LIVE_ACCOUNT=new WeakMap(),LIVE_MEMBERSHIP=new WeakMap();
 const ACCOUNT_PURPOSES=Object.freeze(['staff-account','student-account']);
+const MEMBERSHIP_PURPOSES=Object.freeze(['staff-invite-email-verification','student-email-verification']);
 const HEX=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const refuse=()=>{throw Error('Private provider unavailable');};
@@ -13,7 +14,7 @@ const address=v=>typeof v==='string'&&normalizeStaffEmail(v)===v&&!/(?:^|\.)(?:i
 // Review material contains no API key. The signed provider record must bind
 // exactly this consented recipient, verified sender, purpose, tenant and mode.
 function providerPolicyDigest(policy){
- if(!exact(policy,['mode','sender','domain','recipient','institutionId','purpose','consentDigest','dailyLimit','endpoint'])||!['live','sandbox'].includes(policy.mode)||!address(policy.sender)||!address(policy.recipient)||policy.sender.split('@')[1]!==policy.domain||policy.recipient===policy.sender||! /^[a-f0-9]{24}$/.test(policy.institutionId)||![PURPOSE,...ACCOUNT_PURPOSES].includes(policy.purpose)||!HEX(policy.consentDigest)||!Number.isInteger(policy.dailyLimit)||policy.dailyLimit<1||policy.dailyLimit>MAX_DAILY||policy.endpoint!==ENDPOINT)refuse();
+ if(!exact(policy,['mode','sender','domain','recipient','institutionId','purpose','consentDigest','dailyLimit','endpoint'])||!['live','sandbox'].includes(policy.mode)||!address(policy.sender)||!address(policy.recipient)||policy.sender.split('@')[1]!==policy.domain||policy.recipient===policy.sender||! /^[a-f0-9]{24}$/.test(policy.institutionId)||![PURPOSE,...ACCOUNT_PURPOSES,...MEMBERSHIP_PURPOSES].includes(policy.purpose)||!HEX(policy.consentDigest)||!Number.isInteger(policy.dailyLimit)||policy.dailyLimit<1||policy.dailyLimit>MAX_DAILY||policy.endpoint!==ENDPOINT)refuse();
  return createHash('sha256').update(JSON.stringify(['grs:pilot-delivery-policy:v8',policy.mode,policy.sender,policy.domain,policy.recipient,policy.institutionId,policy.purpose,policy.consentDigest,policy.dailyLimit,policy.endpoint])).digest('hex');
 }
 // Dedicated secret input object only; never reuse staging/legacy environment.
@@ -49,13 +50,13 @@ function createCanonicalBrevoDelivery({gate,policy,apiKey,reservationKey,fetchIm
   if(!exact(message,['email','institutionId','purpose','otp','requestId','expiresAt'])||message.email!==stable.recipient||message.institutionId!==stable.institutionId||message.purpose!==stable.purpose||typeof message.otp!=='string'||! /^\d{6}$/.test(message.otp)||typeof message.requestId!=='string'||! /^[a-f0-9]{48}$/.test(message.requestId)||!Number.isSafeInteger(message.expiresAt))return {status:'rejected'};
   // The runtime capability independently rechecks exact live authorization,
   // principal, marker, certificates, policy and registry for every attempt.
-  try{const {collection,now}=await authorize();if(message.expiresAt-now<30000||message.expiresAt-now>300000)return {status:'rejected'};if(!await reserveDeliveryAttempt(collection,{key,requestId:message.requestId,policyDigest,now,limit:stable.dailyLimit}))return {status:'duplicate_or_quota'};}catch{return {status:'authorization_unavailable'};}
+  try{const {collection,now}=await authorize();if(message.expiresAt-now<30000||message.expiresAt-now>(MEMBERSHIP_PURPOSES.includes(stable.purpose)?600000:300000))return {status:'rejected'};if(!await reserveDeliveryAttempt(collection,{key,requestId:message.requestId,policyDigest,now,limit:stable.dailyLimit}))return {status:'duplicate_or_quota'};}catch{return {status:'authorization_unavailable'};}
   // Recheck immediately before dispatch. A spent attempt is not retried.
   try{const {now}=await authorize();if(message.expiresAt-now<30000)return {status:'rejected'};}catch{return {status:'authorization_unavailable'};}
   const controller=new AbortController();let timer;
   try{
    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('Provider timeout'));},timeoutMs);});
-   const payload={sender:{email:stable.sender,name:'GRS Notifications'},to:[{email:stable.recipient}],subject:stable.purpose===PURPOSE?'Verify your GRS owner mailbox':'Verify your GRS account mailbox',textContent:'Your private GRS '+(stable.purpose===PURPOSE?'owner mailbox':'account')+' verification code is '+message.otp+'. Never share it. It does not grant school authority.',tags:['grs-pilot-'+(stable.purpose===PURPOSE?'owner-mailbox':stable.purpose)+(stable.mode==='sandbox'?'-sandbox':'')],...(stable.mode==='sandbox'?{headers:{'X-Sib-Sandbox':'drop'}}:{})};
+   const payload={sender:{email:stable.sender,name:'GRS Notifications'},to:[{email:stable.recipient}],subject:stable.purpose===PURPOSE?'Verify your GRS owner mailbox':MEMBERSHIP_PURPOSES.includes(stable.purpose)?'Verify your GRS membership mailbox':'Verify your GRS account mailbox',textContent:'Your private GRS '+(stable.purpose===PURPOSE?'owner mailbox':MEMBERSHIP_PURPOSES.includes(stable.purpose)?'membership mailbox':'account')+' verification code is '+message.otp+'. Never share it. It does not grant school authority.',tags:['grs-pilot-'+(stable.purpose===PURPOSE?'owner-mailbox':stable.purpose)+(stable.mode==='sandbox'?'-sandbox':'')],...(stable.mode==='sandbox'?{headers:{'X-Sib-Sandbox':'drop'}}:{})};
    const response=await Promise.race([Promise.resolve().then(()=>fetchImpl(ENDPOINT,{method:'POST',redirect:'error',signal:controller.signal,headers:{accept:'application/json','api-key':apiKey,'content-type':'application/json'},body:JSON.stringify(payload)})),deadline]);
    // Acceptance is transport evidence only, never verified mailbox possession.
    if(response?.status===201)return {status:stable.mode==='live'?'provider_accepted':'sandbox_validated'};
@@ -65,10 +66,11 @@ function createCanonicalBrevoDelivery({gate,policy,apiKey,reservationKey,fetchIm
    return {status:'unknown'};
   }catch{return {status:'unknown'};}finally{clearTimeout(timer);}
  }});
- if(stable.mode==='live'){const scope=Object.freeze({institutionId:stable.institutionId,email:stable.recipient,purpose:stable.purpose,policyDigest,authorize});(stable.purpose===PURPOSE?LIVE_MAILBOX:LIVE_ACCOUNT).set(delivery,scope);}
+ if(stable.mode==='live'){const scope=Object.freeze({institutionId:stable.institutionId,email:stable.recipient,purpose:stable.purpose,policyDigest,authorize});(stable.purpose===PURPOSE?LIVE_MAILBOX:MEMBERSHIP_PURPOSES.includes(stable.purpose)?LIVE_MEMBERSHIP:LIVE_ACCOUNT).set(delivery,scope);}
  return delivery;
 }
 // Only a real, exact-policy adapter minted by the signed provider boundary.
 function assertCanonicalOwnerMailboxDelivery(delivery){const scope=LIVE_MAILBOX.get(delivery);if(!scope)refuse();return scope;}
 function assertCanonicalAccountDelivery(delivery){const scope=LIVE_ACCOUNT.get(delivery);if(!scope)refuse();return scope;}
-module.exports={providerPolicyDigest,readCanonicalProviderConfig,reserveDeliveryAttempt,createCanonicalBrevoDelivery,assertCanonicalOwnerMailboxDelivery,assertCanonicalAccountDelivery,ACCOUNT_PURPOSES};
+function assertCanonicalMembershipDelivery(delivery){const scope=LIVE_MEMBERSHIP.get(delivery);if(!scope)refuse();return scope;}
+module.exports={providerPolicyDigest,readCanonicalProviderConfig,reserveDeliveryAttempt,createCanonicalBrevoDelivery,assertCanonicalOwnerMailboxDelivery,assertCanonicalAccountDelivery,assertCanonicalMembershipDelivery,ACCOUNT_PURPOSES,MEMBERSHIP_PURPOSES};

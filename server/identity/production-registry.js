@@ -25,8 +25,9 @@ function governancePayload(p){
  (register?p.expectedRevision!==null:p.action==='set-signer'?p.expectedRevision!==null&&!integer(p.expectedRevision):!integer(p.expectedRevision)))refuse();
  return Buffer.from(JSON.stringify(['grs:canonical-registry-governance:v1',...FIELDS.map(k=>p[k])]));
 }
-function createPilotRegistry({platformPublicKey,mailboxPublicKey,collection,ready,time,txn,audit,oid,objectId,deny}){
- const reserved=new Set([fingerprint(platformPublicKey),fingerprint(mailboxPublicKey)]);if(reserved.size!==2)refuse();
+function privateGovernanceBytes(p,bindingDigest){if(typeof bindingDigest!=='string'||!/^[a-f0-9]{64}$/.test(bindingDigest))refuse();return Buffer.from(JSON.stringify(['grs:private-registry-governance:v8',bindingDigest,governancePayload(p).toString('base64url')]));}
+function createPilotRegistry({platformPublicKey,mailboxPublicKey,collection,ready,time,txn,audit,oid,objectId,deny,bindingDigest}){
+ const reserved=new Set([fingerprint(platformPublicKey),...(mailboxPublicKey?[fingerprint(mailboxPublicKey)]:[])]);if(bindingDigest===undefined?reserved.size!==2:typeof bindingDigest!=='string'||!/^[a-f0-9]{64}$/.test(bindingDigest)||mailboxPublicKey!==undefined&&reserved.size!==2)refuse();
  const c=collection,fail=()=>deny('AUTH_UNAVAILABLE');
  async function active(s,name,filter,now,write){
   const row=await c(name).findOne({...filter,active:true,createdAt:{$lte:new Date(now)}},{session:s});
@@ -44,7 +45,7 @@ function createPilotRegistry({platformPublicKey,mailboxPublicKey,collection,read
  }
  async function apply(receipt){
   await ready();if(!exact(receipt,['payload','signature'])||typeof receipt.signature!=='string'||!/^[A-Za-z0-9_-]{86}$/.test(receipt.signature))fail();
-  const p=receipt.payload,bytes=governancePayload(p),sig=Buffer.from(receipt.signature,'base64url'),signedDigest=createHash('sha256').update(bytes).update(sig).digest('hex');
+  const p=receipt.payload,bytes=bindingDigest===undefined?governancePayload(p):privateGovernanceBytes(p,bindingDigest),sig=Buffer.from(receipt.signature,'base64url'),signedDigest=createHash('sha256').update(bytes).update(sig).digest('hex');
   if(sig.toString('base64url')!==receipt.signature||!verify(null,bytes,platformPublicKey,sig))fail();
   return txn(async s=>{
    const now=time();if(p.issuedAt>now||p.expiresAt<=now)fail();
@@ -71,6 +72,7 @@ function createPilotRegistry({platformPublicKey,mailboxPublicKey,collection,read
     }
     if(p.action==='set-signer'){
      const key=parseKey(p.publicKey),fp=fingerprint(key);if(reserved.has(fp))fail();
+     if(bindingDigest!==undefined&&await c('school_signers').findOne({institutionId:org,active:true,purpose:{$ne:p.purpose},fingerprint:fp},{session:s,projection:{_id:1}}))fail();
      result.revision=(latest?.revision??-1)+1;
      await c('school_signers').insertOne({_id:oid(),institutionId:org,purpose:p.purpose,publicKey:p.publicKey,fingerprint:fp,...common,revision:result.revision},{session:s});
     }else result.revision=latest.revision+1;
@@ -82,4 +84,4 @@ function createPilotRegistry({platformPublicKey,mailboxPublicKey,collection,read
  const governed=Object.freeze({apply:async r=>{try{return await apply(r);}catch{fail();}}});
  return Object.freeze({school,department,signer,governed});
 }
-module.exports={createPilotRegistry,governancePayload,keyString,COMMAND_TTL};
+module.exports={createPilotRegistry,governancePayload,privateGovernanceBytes,keyString,COMMAND_TTL};

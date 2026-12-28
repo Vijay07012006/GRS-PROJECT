@@ -26,6 +26,7 @@ jobs:
       - run: npm test --prefix client
       - run: npm run lint --prefix client
       - run: npm run build --prefix client
+      - run: npm run build:private-casework --prefix client
       - run: npm test --prefix server
       - name: Verify isolated signed-edge protocol and adapters
         run: node --test edge/edge-request-protocol.test.mjs edge/edge-worker-handler.test.mjs edge/origin-admission.test.mjs
@@ -90,6 +91,8 @@ jobs:
             sleep 1
           done
           exit 1
+      - run: npm ci --prefix client --no-fund --no-audit
+      - run: npm run build:private-casework --prefix client
       - run: npm run test:integration --prefix server
       - name: Verify isolated signed-edge Mongo nonce replay boundary
         run: node --test edge/edge-disposable-nonce-store.integration.test.mjs
@@ -113,7 +116,6 @@ jobs:
         run: node --test server/integration/canonical-backup-restore-mongo.test.js
       - name: Build production, fictional, and private preview UI
         run: |
-          npm ci --prefix client --no-fund --no-audit
           npm run build --prefix client
           npm run build:demo --prefix client
           cd client && npx --no-install vite build --config vite.preview.config.js

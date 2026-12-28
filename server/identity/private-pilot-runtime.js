@@ -112,7 +112,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
    if(closed||p.proposalDigest!==proposalDigest(stableProposal)||p.providerDigest!==digest||p.issuedAt<stableProposal.issuedAt||p.issuedAt>at||p.expiresAt>stableApproval.payload.expiresAt||p.expiresAt<=at||p.provisioningKeyDigest!==ownerActivationKeyDigest(materials.provisioning)||p.mfaKeyDigest!==ownerActivationKeyDigest(materials.mfa)||sig.toString('base64url')!==receipt.signature||!verify(null,b,config.releasePublicKey,sig))refuse();
    const row=await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,at,{session,write});return {row,key:stableKeys.registry,now:at,expiresAt:p.expiresAt};
   };
-  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,origin:config.origin,proxyIps:config.proxyIps,assertMailboxKeys,assertOwnerActivation,assertAccountProvisioning});
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,bindingDigest:stableProposal.bindingDigest,releaseKeyDigest:keyDigest(config.releasePublicKey),origin:config.origin,proxyIps:config.proxyIps,assertMailboxKeys,assertOwnerActivation,assertAccountProvisioning});
  };
  try{
   // Verify release signature before connecting; afterward verify authenticated
@@ -135,7 +135,7 @@ function providerRegistryDigest(institution,signer,purpose='owner'){
 async function assertProviderRegistry(db,policy,key,proposal,now,{session,write=false}={}){
  const {Types:{ObjectId}}=require('mongoose'),institutionId=new ObjectId(policy.institutionId),fingerprint=keyDigest(key),encoded=key.export({type:'spki',format:'der'}).toString('base64url');
  const institution=await db.collection('pilot_institutions').findOne({_id:institutionId,active:true,disabledAt:null},{session});
- const purpose=['staff-account','student-account'].includes(policy.purpose)?'provisioning':'owner';
+ const purpose=['staff-account','student-account','staff-invite-email-verification','student-email-verification'].includes(policy.purpose)?'provisioning':'owner';
  const signers=db.collection('pilot_school_signers'),q={institutionId,purpose,active:true,disabledAt:null};
  const signer=await signers.findOne(q,{session});
  if(!institution||!signer||await signers.countDocuments(q,{limit:2,session})!==1||signer.fingerprint!==fingerprint||signer.publicKey!==encoded||![institution.createdAt,institution.updatedAt,signer.createdAt,signer.updatedAt].every(d=>d instanceof Date&&Number.isFinite(d.valueOf())&&d.valueOf()<=now)||providerRegistryDigest(institution,signer,purpose)!==proposal.registryDigest)refuse();
@@ -172,7 +172,7 @@ async function openIdentitySessionBoundary(env,{proposal,receipts,keys,approval,
   if(closed||write&&!session)refuse();const now=clock();checkGrant(now);await assertAuthenticatedPilotPrincipal(observed.connection,{host:config.host,kind:'runtime',expectedReplicaSet:observed.replicaSet});
   const db=observed.connection.db,anchor=await db.collection(MARKER).findOne({_id:MARKER_ID});if(await db.collection(MARKER).countDocuments({},{limit:2})!==1)refuse();assertMarker(anchor,config,observed.replicaSet,'ready',now);verifyIdentityReadiness({anchor,proposal:proposalCopy,receipts:receiptsCopy,keys:stableKeys,now});
   const signer=await assertProviderRegistry(db,{institutionId:p.institutionId,...(member?{purpose:p.purpose}:{})},stableKeys.registry,proposalCopy,now,{session,write});if(member&&school.payload.issuedAt<signer.createdAt.valueOf())refuse();
-  return Object.freeze({connection:observed.connection,now,expiresAt:member?Math.min(p.expiresAt,school.payload.expiresAt):p.expiresAt,institutionId:p.institutionId,identityId:p.identityId,origin:config.origin,proxyIps:config.proxyIps,...(member?{purpose:p.purpose}:{})});
+  return Object.freeze({connection:observed.connection,bindingDigest:proposalCopy.bindingDigest,releaseKeyDigest:keyDigest(config.releasePublicKey),platformPublicKey:config.releasePublicKey,providerPublicKey:stableKeys.provider,registryPublicKey:stableKeys.registry,now,expiresAt:member?Math.min(p.expiresAt,school.payload.expiresAt):p.expiresAt,institutionId:p.institutionId,identityId:p.identityId,origin:config.origin,proxyIps:config.proxyIps,...(member?{purpose:p.purpose}:{})});
  };
  try{checkGrant(clock());observed=await connectVerifiedPilot(config,'runtime',connect?{connect}:{});await authorize();const gates=member?MEMBER_SESSION_GATES:OWNER_SESSION_GATES,gate=Object.freeze({scope:member?MEMBER_SESSION_SCOPE:OWNER_SESSION_SCOPE});gates.set(gate,{digests,authorize});return Object.freeze({gate,port:config.port,close:async()=>{closed=true;gates.delete(gate);await observed.close();}});}catch{closed=true;if(observed)await observed.close().catch(()=>{});refuse();}
 }

@@ -4,6 +4,7 @@ const {exact,normalizeStaffEmail,syntheticKey}=require('./policy'),{matchedStep}
 const {assertPrivateOwnerSessionGate,assertPrivateMemberSessionGate}=require('./private-pilot-runtime');
 const {staffRoles}=require('../institution/membership-policy');
 const {digest,decryptSecret}=ownerCrypto;
+const MEMBERSHIP_SESSIONS=new WeakMap(),CASEWORK_SESSIONS=new WeakMap();
 const token=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
 const password=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v,'utf8')<=72&&!v.includes('\u0000');
 const code=v=>typeof v==='string'&&/^\d{6}$/.test(v),random=()=>randomBytes(32).toString('base64url'),oid=()=>new ObjectId();
@@ -15,7 +16,7 @@ async function createIdentitySession({gate,materials}={},member=false){
  const c=n=>connection.db.collection('pilot_'+n),domain=member?'private-member-v8':'private-owner-v8',sessionDigest=(kind,v)=>digest(keys.session,domain+':'+initial.origin+':'+initial.institutionId+':'+initial.identityId+':'+kind,v);
  async function ready(session,write=false){if(disposed)fail();const view=await authorize({session,write});if(view.connection!==connection||view.identityId!==initial.identityId||view.institutionId!==initial.institutionId||view.origin!==initial.origin||view.purpose!==initial.purpose)fail();return view;}
  async function txn(fn){const s=await connection.startSession();try{return await s.withTransaction(()=>fn(s),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});}finally{await s.endSession();}}
- async function limit(kind,v,max,now){const windowStart=new Date(Math.floor(now/900000)*900000),keyHash=digest(keys.rate,domain+':'+kind,v),r=c('rate_limits');let row;try{row=await r.findOneAndUpdate({keyHash,windowStart},{$inc:{hits:1},$setOnInsert:{_id:oid(),expiresAt:new Date(windowStart.valueOf()+900000)}},{upsert:true,returnDocument:'after'});}catch(e){if(e?.code!==11000)fail();row=await r.findOneAndUpdate({keyHash,windowStart},{$inc:{hits:1}},{returnDocument:'after'});}if(!row||!integer(row.hits)||row.hits>max)fail();}
+ async function limit(kind,v,max,now,windowMs=900000){if(![900000,86400000].includes(windowMs))fail();const windowStart=new Date(Math.floor(now/windowMs)*windowMs),keyHash=digest(keys.rate,domain+':'+kind,v),r=c('rate_limits');let row;try{row=await r.findOneAndUpdate({keyHash,windowStart},{$inc:{hits:1},$setOnInsert:{_id:oid(),expiresAt:new Date(windowStart.valueOf()+windowMs)}},{upsert:true,returnDocument:'after'});}catch(e){if(e?.code!==11000)fail();row=await r.findOneAndUpdate({keyHash,windowStart},{$inc:{hits:1}},{returnDocument:'after'});}if(!row||!integer(row.hits)||row.hits>max)fail();}
  function accountOK(a,now){return a&&String(a._id)===initial.identityId&&a.disabled===false&&typeof a.canonicalEmail==='string'&&normalizeStaffEmail(a.canonicalEmail)===a.canonicalEmail&&!syntheticKey(a.canonicalEmail)&&a.emailVerifiedAt instanceof Date&&a.emailVerifiedAt.valueOf()<=now&&integer(a.sessionVersion)&&integer(a.emailRevision)&&integer(a.fence);}
  async function owner(s,now,write=false){const a=await c('accounts').findOne({_id:identity,disabled:false},{session:s});if(!accountOK(a,now))fail();const g=await c('owner_grants').findOne({institutionId:org,identityId:identity,active:true},{session:s}),m=await c('owner_authorities').findOne({institutionId:org,identityId:identity,active:true,role:'InstitutionAdmin'},{session:s});for(const [name,row] of [['owner_grants',g],['owner_authorities',m]]){if(!row||!(row.verifiedAt instanceof Date)||row.verifiedAt.valueOf()>now||!integer(row.revision)||!integer(row.fence))fail();if(write){const ret=await c(name).updateOne({_id:row._id,institutionId:org,identityId:identity,active:true,revision:row.revision,fence:row.fence},{$inc:{fence:1},$set:{updatedAt:new Date(now)}},{session:s});if(ret.modifiedCount!==1)fail();}}return {a,g,m};}
  // A signed member session is not itself a role or an enrollment. Until
@@ -53,7 +54,46 @@ async function createIdentitySession({gate,materials}={},member=false){
  async function logout(bearer,csrf){if(!token(csrf))fail();return txn(async s=>{const {now}=await ready(s,true),{row}=await session(bearer,csrf,now,s,true);const ret=await c('sessions').updateOne({_id:row._id,identityId:identity,revokedAt:null,sessionVersion:row.sessionVersion},{$set:{revokedAt:new Date(now)}},{session:s});if(ret.modifiedCount!==1)fail();await audit('logout',now,s);return {status:'revoked'};});}
  async function revokeAll(bearer,csrf,body){if(!token(csrf)||!exact(body,['currentPassword','authenticatorCode'])||!password(body.currentPassword)||!code(body.authenticatorCode))fail();const {now}=await ready(),{a}=await txn(s=>session(bearer,csrf,now,s));await limit('revoke',initial.identityId,5,now);const proof=await credentials({email:a.canonicalEmail,password:body.currentPassword,authenticatorCode:body.authenticatorCode},now);return txn(async s=>{const {now:at}=await ready(s,true);await session(bearer,csrf,at,s);const account=await consume(s,proof,at);if(!integer(account.sessionVersion))fail();const changed=await c('accounts').updateOne({_id:identity,disabled:false,sessionVersion:account.sessionVersion},{$inc:{sessionVersion:1},$set:{updatedAt:new Date(at)}},{session:s});if(changed.modifiedCount!==1)fail();await audit('session_revoked',at,s);return {status:'revoked'};});}
  const safe=fn=>async(...a)=>{try{return await fn(...a);}catch{fail();}};
- return Object.freeze({login:safe(login),current:safe(current),logout:safe(logout),revokeAll:safe(revokeAll),dispose(){disposed=true;for(const k of Object.values(keys))k.fill(0);}});
+ const core=Object.freeze({login:safe(login),current:safe(current),logout:safe(logout),revokeAll:safe(revokeAll),dispose(){disposed=true;MEMBERSHIP_SESSIONS.delete(core);CASEWORK_SESSIONS.delete(core);for(const k of Object.values(keys))k.fill(0);}});
+ MEMBERSHIP_SESSIONS.set(core,async(scope,material)=>{
+  if(disposed||!Buffer.isBuffer(material)||material.length!==32||Object.values(keys).some(k=>k.equals(material))||scope.institutionId!==initial.institutionId||member&&scope.purpose!==(initial.purpose==='staff-account'?'staff-invite-email-verification':'student-email-verification'))fail();
+  let at=initial.now;
+  async function scopedReady(s,write=false){
+   const view=await ready(s,write),provider=await scope.authorize();
+   if(view.now<at||view.origin!==provider.origin||view.bindingDigest!==provider.bindingDigest||view.releaseKeyDigest!==provider.releaseKeyDigest||Math.abs(view.now-provider.now)>10000)fail();
+   provider.assertMailboxKeys(material);at=view.now;
+   if(member){const row=await c('accounts').findOne({_id:identity,disabled:false},{session:s});if(!accountOK(row,at)||row.canonicalEmail!==scope.email)fail();}
+   return view;
+  }
+  await scopedReady();
+  const realAccount=(a,now)=>Boolean(a&&a.disabled===false&&typeof a.canonicalEmail==='string'&&normalizeStaffEmail(a.canonicalEmail)===a.canonicalEmail&&!syntheticKey(a.canonicalEmail)&&a.emailVerifiedAt instanceof Date&&a.emailVerifiedAt.valueOf()<=now&&integer(a.sessionVersion)&&integer(a.emailRevision)&&integer(a.fence));
+  const membershipAudit=(s,event,outcome,now,actorId,institutionId,subjectId)=>c('audit').insertOne({_id:oid(),institutionId,actorId,subjectId,event,outcome,createdAt:new Date(now)},{session:s});
+  const membershipTxn=fn=>txn(async s=>{await scopedReady(s,true);return fn(s);});
+  const baseRegistry=require('./production-registry').createPilotRegistry({platformPublicKey:initial.platformPublicKey,mailboxPublicKey:initial.providerPublicKey,collection:c,ready:scopedReady,time:()=>at,txn:membershipTxn,audit:membershipAudit,oid,objectId:v=>new ObjectId(v),deny:fail});
+  const registry=Object.freeze({school:baseRegistry.school,department:baseRegistry.department,signer:async(s,org,purpose,now,write,expected)=>{
+   if(purpose!=='eligibility')fail();const result=await baseRegistry.signer(s,org,purpose,now,write,expected);
+   // A records signer must be independent of the school-owner/provisioning keys.
+   if(await c('school_signers').findOne({institutionId:org,active:true,purpose:{$in:['owner','provisioning']},fingerprint:result.row.fingerprint},{session:s,projection:{_id:1}}))fail();
+   return result;
+  }});
+  return {member,capabilities:{registry,collection:c,ready:scopedReady,time:()=>at,txn:membershipTxn,session:(s,bearer,csrf,now)=>session(bearer,csrf,now,s),credentials:(email,password,authenticatorCode)=>credentials({email,password,authenticatorCode},at),consumeCredential:consume,audit:membershipAudit,limit,currentAccount:realAccount,deny:fail,oid,objectId:v=>new ObjectId(v),password}};
+ });
+ if(member)CASEWORK_SESSIONS.set(core,async()=>{
+  let at=initial.now;
+  const caseReady=async(s,write=false)=>{const view=await ready(s,write);if(view.now<at)fail();at=view.now;return view;};
+  await caseReady();
+  const caseTxn=fn=>txn(async s=>{await caseReady(s,true);return fn(s);});
+  const currentAccount=(a,now)=>Boolean(a&&a.disabled===false&&typeof a.canonicalEmail==='string'&&normalizeStaffEmail(a.canonicalEmail)===a.canonicalEmail&&!syntheticKey(a.canonicalEmail)&&a.emailVerifiedAt instanceof Date&&a.emailVerifiedAt.valueOf()<=now&&integer(a.sessionVersion)&&integer(a.emailRevision)&&integer(a.fence));
+  const registry=require('./production-registry').createPilotRegistry({platformPublicKey:initial.platformPublicKey,mailboxPublicKey:initial.providerPublicKey,collection:c,ready:caseReady,time:()=>at,txn:caseTxn,audit:()=>fail(),oid,objectId:v=>new ObjectId(v),deny:fail});
+  return {scope:{institutionId:initial.institutionId,kind:initial.purpose==='student-account'?'student':'staff'},capabilities:{collection:c,registry,ready:caseReady,time:()=>at,txn:caseTxn,session:async(s,bearer,csrf,now)=>{const r=await session(bearer,csrf,now,s,true);if(r.access!=='active')fail();return r;},currentAccount,deny:fail,oid,objectId:v=>new ObjectId(v)}};
+ });
+ return core;
 }
 const createPrivateOwnerSession=options=>createIdentitySession(options),createPrivateMemberSession=options=>createIdentitySession(options,true);
-module.exports={createPrivateOwnerSession,createPrivateMemberSession};
+async function privateMembershipCapabilities(core,delivery,material){
+ const bound=MEMBERSHIP_SESSIONS.get(core);if(!bound)fail();
+ const scope=require('../notifications/canonical-brevo-live').assertCanonicalMembershipDelivery(delivery);
+ return bound(scope,material);
+}
+async function privateCaseworkCapabilities(core){const bound=CASEWORK_SESSIONS.get(core);if(!bound)fail();return bound();}
+module.exports={createPrivateOwnerSession,createPrivateMemberSession,privateMembershipCapabilities,privateCaseworkCapabilities};

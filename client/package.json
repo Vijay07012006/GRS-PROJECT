@@ -12,6 +12,7 @@
     "test": "node --test test/*.test.js",
     "build:preview": "vite build --config vite.preview.config.js",
     "build:edge-preview": "vite build --config vite.edge-preview.config.js",
+    "build:private-casework": "vite build --config vite.private-casework.config.js",
     "test:edge-assets": "npm run build:preview && npm run build:edge-preview && node --test test/canonical-edge-assets.check.mjs"
   },
   "dependencies": {

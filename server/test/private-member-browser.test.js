@@ -34,3 +34,24 @@ test('member session UI uses distinct URLs and cookies and cannot present owner 
  assert.match(memberSessionJs,/__Host-grs_real_member_session_csrf/);assert.match(memberSessionJs,/\/api\/pilot\/member-session\//);
  assert(!memberSessionJs.includes("role!=='InstitutionAdmin'"));assert(!/innerHTML|localStorage|sessionStorage/.test(memberSessionJs));
 });
+
+test('real enrollment evidence has an independent signature domain and membership refuses unbranded sessions or providers',async()=>{
+ const {privateEligibilityPayload,eligibilityPayload,createPrivateMemberships}=require('../identity/production-memberships');
+ const {assertCanonicalMembershipDelivery}=require('../notifications/canonical-brevo-live');
+ const {ACTIVATION_WINDOW_MS}=require('../identity/pending-student-review-policy');
+ const base={institutionId:id(),departmentId:id(),pendingId:id(),identityId:id(),email:'candidate@'+hex().slice(0,18)+'.org',emailRevision:0,sessionVersion:1,expectedRevision:2,decision:'approve',reason:'enrollment_verified',issuedAt:now,expiresAt:now+ACTIVATION_WINDOW_MS};
+ assert.doesNotThrow(()=>privateEligibilityPayload(base));assert.throws(()=>eligibilityPayload(base));assert.throws(()=>privateEligibilityPayload({...base,email:'candidate@domain.invalid'}));assert.throws(()=>privateEligibilityPayload({...base,role:'InstitutionAdmin'}));
+ assert.throws(()=>assertCanonicalMembershipDelivery({send(){}}));
+ await assert.rejects(createPrivateMemberships({sessionCore:{},delivery:{send(){}},material:randomBytes(32)}));
+});
+
+test('conditional membership interface exposes only actor-appropriate actions and no stored secrets',()=>{
+ const {membershipAssets}=require('../identity/private-membership-browser');
+ const staffOwner=membershipAssets({member:false,purpose:'staff-invite-email-verification'}),staffMember=membershipAssets({member:true,purpose:'staff-invite-email-verification'}),studentOwner=membershipAssets({member:false,purpose:'student-email-verification'}),student=membershipAssets({member:true,purpose:'student-email-verification'});
+ assert.match(staffOwner.panel,/Issue staff invitation/);assert.doesNotMatch(staffOwner.panel,/Accept invitation/);
+ assert.match(staffMember.panel,/Accept invitation/);assert.doesNotMatch(staffMember.panel,/Issue staff invitation/);
+ assert.match(studentOwner.panel,/Review student eligibility/);assert.doesNotMatch(studentOwner.panel,/Activate approved enrollment/);
+ assert.match(student.panel,/Activate approved enrollment/);assert.doesNotMatch(student.panel,/Review student eligibility/);
+ for(const asset of [staffOwner,staffMember,studentOwner,student]){new vm.Script(asset.js);assert.doesNotMatch(asset.js,/innerHTML|localStorage|sessionStorage|document\.write/);assert.match(asset.js,/credentials:'same-origin'/);assert.match(asset.panel,/aria-live="polite"/);assert.match(asset.css,/overflow-wrap:anywhere/);}
+ assert.throws(()=>membershipAssets({member:true,purpose:'staff-account'}));
+});
