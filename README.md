@@ -2,7 +2,7 @@
 
 A full-stack case management system for educational institutions, built as a self-learning portfolio project by Vijay Kumar. GRS replaces scattered, informal complaint follow-up with accountable intake, ownership, resolution and review.
 
-**Portfolio demo:** Run the client and open `/demo` to explore a completely fictional, interactive six-role workspace. The separately access-gated canonical preview exercises real API and database workflows with synthetic accounts. It is not a public production service. See [release readiness](docs/SHOWCASE_READINESS.md) for the current verification boundary.
+**[Try the hosted fictional portfolio demo](https://grs-portfolio-demo.onrender.com/#/demo).** This is a separately deployed, interactive six-role snapshot from 25 December 2026 (`aa30c20`), not a live school system. The separately access-gated canonical preview exercises actual API and database workflows with synthetic accounts. On 28 December 2026, the latest application release (`08f9e1d`, PR #14) passed CI and hosted institution-administrator sign-in and membership verification. See [release readiness](docs/SHOWCASE_READINESS.md) for evidence, limitations and the real-institution release gates.
 
 ## What it does
 
