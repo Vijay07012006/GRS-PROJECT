@@ -275,4 +275,4 @@ async function createCanonicalPilotAuth({connection,marker,previewContext,edgeCo
  if(edge){EDGE_AUTH_CLASS.add(core);EDGE_AUTH.set(core,{context:edgeContext,connection,origin:edgeOrigin});}
  return core;
 }
-module.exports={createCanonicalPilotAuth,isEdgeCanonicalPilotAuth,SESSION_TTL};
+module.exports={createCanonicalPilotAuth,isEdgeCanonicalPilotAuth,SESSION_TTL,ownerCrypto:Object.freeze({digest,encryptEnvelope,decryptEnvelope,encryptSecret,decryptSecret,ceremonyAad})};
