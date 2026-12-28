@@ -58,6 +58,6 @@ async function createPrivateOwnerActivation({delivery,activationApproval,mailbox
   }finally{seed?.fill(0);}
  }
  const safe=fn=>async(...args)=>{try{return await fn(...args);}catch{fail();}};
- return Object.freeze({prepare:safe(prepare),start:safe(async(...a)=>{await authorize();return mailbox.start(...a);}),verify:safe(async(...a)=>{await authorize();return mailbox.verify(...a);}),complete:safe(complete),dispose(){disposed=true;mailbox.dispose();for(const key of [...Object.values(keys),seedKey,handleKey,rateKey])key.fill(0);}});
+ return Object.freeze({ready:safe(async()=>{await authorize();return true;}),prepare:safe(prepare),start:safe(async(...a)=>{await authorize();return mailbox.start(...a);}),verify:safe(async(...a)=>{await authorize();return mailbox.verify(...a);}),complete:safe(complete),dispose(){disposed=true;mailbox.dispose();for(const key of [...Object.values(keys),seedKey,handleKey,rateKey])key.fill(0);}});
 }
 module.exports={createPrivateOwnerActivation,privateOwnerApprovalBytes};

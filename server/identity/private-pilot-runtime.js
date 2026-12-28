@@ -101,7 +101,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
    // against concurrent school/signer changes before an owner grant is written.
    const row=await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,at,{session,write});return {row,key:stableKeys.registry,now:at};
   };
-  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,assertMailboxKeys,assertOwnerActivation});
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now,connection:verified.connection,origin:config.origin,proxyIps:config.proxyIps,assertMailboxKeys,assertOwnerActivation});
  };
  try{
   // Verify release signature before connecting; afterward verify authenticated
@@ -109,7 +109,7 @@ async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval
   assertProviderRelease(stableApproval,config,stableProposal,stableKeys,key,clock());
   verified=await connectVerifiedPilot(config,'runtime',connect?{connect}:{});await auth();
   const gate=Object.freeze({scope:PROVIDER_SCOPE});PROVIDER_GATES.set(gate,{digest,keyDigest:reservationDigest(key),authorize:auth});
-  return Object.freeze({gate,close:async()=>{closed=true;PROVIDER_GATES.delete(gate);key.fill(0);await verified.close();}});
+  return Object.freeze({gate,port:config.port,close:async()=>{closed=true;PROVIDER_GATES.delete(gate);key.fill(0);await verified.close();}});
  }catch{closed=true;key.fill(0);if(verified)await verified.close().catch(()=>{});refuse();}
 }
 function assertPrivateIdentityProviderGate(gate,digest,key){
