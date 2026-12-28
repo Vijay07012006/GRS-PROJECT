@@ -51,7 +51,7 @@ test('owned migrated canonical membership services: staff proof/replay/role and 
   await assert.rejects(core.memberships.inviteStatus(outsideS.bearer,{institutionId:org,invitationId:issued.invitationId}),deny);
   await assert.rejects(core.memberships.inviteStatus(staffS.bearer,{institutionId:foreign,invitationId:issued.invitationId}),deny);
   const invId=new mongoose.Types.ObjectId(issued.invitationId),verifyBody={institutionId:org,invitationId:issued.invitationId,code:inbox.otp};
-  const targetRow=await db.collection('pilot_invites').findOne({_id:invId});assert.notEqual(targetRow.challenge.digest,inbox.otp);
+  const targetRow=await db.collection('pilot_invites').findOne({_id:invId});assert.notEqual(targetRow.challenge.digest,inbox.otp);assert.equal(inbox.institutionId,org);assert.equal(inbox.requestId,targetRow.challenge.challengeId);
   await assert.rejects(call('verifyInvite',outsideS,outsider,verifyBody),deny);
   await assert.rejects(call('verifyInvite',staffS,staff,{...verifyBody,institutionId:foreign}),deny);
   const wrongCode=inbox.otp==='000001'?'000002':'000001';
@@ -83,6 +83,7 @@ test('owned migrated canonical membership services: staff proof/replay/role and 
   // bound. Owner must use independently signed exact eligibility evidence.
   const started=await call('beginStudent',studentS,student,{institutionId:org,departmentId:dept}),studentInbox=capture.at(-1);
   assert.equal(started.state,'awaiting_code');
+  const pendingRow=await db.collection('pilot_pending').findOne({_id:new mongoose.Types.ObjectId(started.pendingId)});assert.equal(studentInbox.institutionId,org);assert.equal(studentInbox.requestId,pendingRow.challenge.challengeId);assert.notEqual(studentInbox.requestId,inbox.requestId);
   await assert.rejects(call('beginStudent',studentS,student,{institutionId:org,departmentId:dept}),deny);
   assert.equal(await db.collection('pilot_pending').countDocuments(),1);
   const studentBody={institutionId:org,departmentId:dept,pendingId:started.pendingId};

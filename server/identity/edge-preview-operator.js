@@ -63,8 +63,9 @@ async function createEdgeFixtureOperator({context,connection,fixture}={}){
    return r._id;
   }
   if([STAFF,STUDENT].includes(m.purpose)){
+   if(m.institutionId!==String(institutionId))refuse();
    if(m.purpose===STUDENT)await department();else await school();
-   const staffInvite=m.purpose===STAFF,r=await one(staffInvite?'invites':'pending',{...filter,institutionId,...(staffInvite?{targetEmail:m.email,open:true}:{departmentId,email:m.email}),state:{$in:states},'challenge.expiresAt':m.expiresAt,'challenge.consumedAt':null,'challenge.attempts':{$lt:5}});
+   const staffInvite=m.purpose===STAFF,r=await one(staffInvite?'invites':'pending',{...filter,institutionId,...(staffInvite?{targetEmail:m.email,open:true}:{departmentId,email:m.email}),state:{$in:states},'challenge.challengeId':m.requestId,'challenge.expiresAt':m.expiresAt,'challenge.consumedAt':null,'challenge.attempts':{$lt:5}});
    const ctx={institutionId:String(institutionId),pendingId:String(r._id),purpose:m.purpose,email:m.email};
    if(!keyed('membership-proof',k=>matchesEmailChallenge(k,ctx,r.challenge,m.otp,at)))refuse();return r._id;
   }
@@ -79,7 +80,7 @@ async function createEdgeFixtureOperator({context,connection,fixture}={}){
   const at=now(),key=m?.purpose+':'+m?.email;
   try{
    const member=[STAFF,STUDENT].includes(m?.purpose);
-   if(!exact(m,member?['email','purpose','otp','expiresAt']:['email','purpose','otp','expiresAt','requestId'])||!allowedEdgeMailbox(m.email,m.purpose)||!code(m.otp)||!Number.isSafeInteger(m.expiresAt)||m.expiresAt<=at||m.expiresAt-at>600000||(!member&&(m.purpose===OWNER?typeof m.requestId!=='string'||!/^[a-f0-9]{48}$/.test(m.requestId):[OLD,NEW].includes(m.purpose)?!id(m.requestId):!tok(m.requestId)))||busy.has(key))return false;
+   if(!exact(m,member?['email','institutionId','purpose','otp','expiresAt','requestId']:['email','purpose','otp','expiresAt','requestId'])||!allowedEdgeMailbox(m.email,m.purpose)||!code(m.otp)||!Number.isSafeInteger(m.expiresAt)||m.expiresAt<=at||m.expiresAt-at>600000||(member&&(m.institutionId!==String(institutionId)||typeof m.requestId!=='string'||! /^[a-f0-9]{48}$/.test(m.requestId)))||(!member&&(m.purpose===OWNER?typeof m.requestId!=='string'||!/^[a-f0-9]{48}$/.test(m.requestId):[OLD,NEW].includes(m.purpose)?!id(m.requestId):!tok(m.requestId)))||busy.has(key))return false;
    busy.add(key);try{await ready();clean(at);if(messages.size>=40)return false;
     const rowId=await match(m,'capture',at),prior=messages.get(key);
     if(prior){

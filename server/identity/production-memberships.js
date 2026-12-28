@@ -44,7 +44,7 @@ function eligibilityVerifier(publicKey){
 function createMembershipCapture(capture){
  if(typeof capture!=='function')bad();
  const transport=Object.freeze({async send(message){
-  if(!message||!syntheticKey(message.email)||![STAFF,STUDENT].includes(message.purpose)||!codeOK(message.otp)||!integer(message.expiresAt))return {status:'rejected'};
+  if(!exact(message,['email','institutionId','purpose','otp','expiresAt','requestId'])||!id(message.institutionId)||!syntheticKey(message.email)||![STAFF,STUDENT].includes(message.purpose)||!codeOK(message.otp)||!integer(message.expiresAt)||typeof message.requestId!=='string'||! /^[a-f0-9]{48}$/.test(message.requestId))return {status:'rejected'};
   try{return {status:await capture(Object.freeze({...message}))===true?'accepted':'rejected'};}catch{return {status:'unknown'};}
  }});
  CAPTURE.add(transport);return transport;
@@ -112,7 +112,7 @@ function createPilotMemberships({material,delivery,registry,collection,ready,tim
    const recipient=purpose===STAFF?row.targetEmail:row.email,prefix=purpose===STAFF?'member':'student';
    await limit(prefix+'-email-day',recipient,3,time(),86400000);await limit(prefix+'-global-day','global',30,time(),86400000);
    await txn(s=>purpose===STUDENT?registry.department(s,row.institutionId,row.departmentId,time(),false):registry.school(s,row.institutionId,time(),false));
-   if(challengeAlive(row.challenge,time()))status=(await delivery.send({email:recipient,purpose,otp,expiresAt:row.challenge.expiresAt}))?.status;
+   if(challengeAlive(row.challenge,time()))status=(await delivery.send({email:recipient,institutionId:String(row.institutionId),purpose,otp,expiresAt:row.challenge.expiresAt,requestId:row.challenge.challengeId}))?.status;
   }catch{}
   await ready();return txn(async s=>{
    const now=time(),accepted=status==='accepted'&&challengeAlive(row.challenge,now);

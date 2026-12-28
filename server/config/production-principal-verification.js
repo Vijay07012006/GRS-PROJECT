@@ -30,7 +30,7 @@ function assertObservedPrivileges(authInfo,kind){
 // from a separately reviewed connector. No current runtime imports/calls it.
 // It observes actual authentication and effective privileges, never trusts
 // a declared role name or a manifest alone.
-async function assertAuthenticatedPilotPrincipal(connection,{host,kind}={}){
+async function assertAuthenticatedPilotPrincipal(connection,{host,kind,expectedReplicaSet}={}){
  const plan=plannedProductionPrivileges(kind);
  if(typeof host!=='string'||!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.mongodb\.net$/.test(host)||
    connection?.readyState!==1||connection.name!==DATABASE||connection.db?.databaseName!==DATABASE)refuse();
@@ -38,7 +38,7 @@ async function assertAuthenticatedPilotPrincipal(connection,{host,kind}={}){
   const options=connection.getClient()?.options;
   if(options?.srvHost!==host||options.tls!==true||options.credentials?.username!==plan.user||options.credentials?.source!==plan.authenticationDb)refuse();
   const hello=await connection.db.admin().command({hello:1});
-  if(hello?.isWritablePrimary!==true||typeof hello.setName!=='string'||!hello.setName)refuse();
+  if(hello?.isWritablePrimary!==true||typeof hello.setName!=='string'||!hello.setName||expectedReplicaSet!==undefined&&hello.setName!==expectedReplicaSet)refuse();
   const status=await connection.db.command({connectionStatus:1,showPrivileges:true});
   if(status?.ok!==1)refuse();
   return assertObservedPrivileges(status.authInfo,kind);
