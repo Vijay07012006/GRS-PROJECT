@@ -1,0 +1,24 @@
+{
+  // Inert separate provider alternative. Do not deploy this example.
+  "name": "grs-canonical-edge-preview",
+  "main": "edge/github-oauth-worker-entrypoint.mjs",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "GRS_WORKER_MODE": "private-synthetic-github-oauth-v1",
+    "GRS_EDGE_EXTERNAL_ORIGIN": "",
+    "GRS_EDGE_BACKEND_ORIGIN": "",
+    "GRS_EDGE_PUBLIC_SPKI": "",
+    "GRS_EDGE_KEY_ID": "",
+    "GRS_EDGE_AUDIENCE_DIGEST": "",
+    "GRS_EDGE_SUBJECT_ALIAS": ""
+  },
+  "secrets": { "required": [
+    "GRS_GITHUB_OAUTH_CLIENT_ID", "GRS_GITHUB_OAUTH_CLIENT_SECRET",
+    "GRS_GITHUB_APPROVED_USER_ID", "GRS_WORKER_SIGNING_PKCS8"
+  ] },
+  "durable_objects": { "bindings": [{ "name": "GRS_OAUTH_STATE", "class_name": "GithubOAuthState" }] },
+  "migrations": [{ "tag": "github-oauth-state-v1", "new_sqlite_classes": ["GithubOAuthState"] }]
+}

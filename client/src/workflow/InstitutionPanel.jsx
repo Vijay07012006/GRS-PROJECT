@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {apiFetch} from '../lib/session';
 import GovernancePanel from './GovernancePanel';
 import SlaPolicyPanel from './SlaPolicyPanel';
+import EmailDeliveryTest from './EmailDeliveryTest';
 
 const labels={campus:'Campus',department:'Department'};
 const errors={FORBIDDEN:'Your institution permission changed.',INVALID_INPUT:'Check the required fields and code format.',INVALID_PARENT:'Choose an active campus from this institution.',ACTIVE_DEPARTMENTS:'Archive active departments before archiving their campus.',ACTIVE_ENROLLMENTS:'Active student enrollments must be resolved before archiving this department.',CONFLICT:'The record or code already exists, or changed. Refresh and review.',NOT_FOUND:'This unit is no longer available in your institution.'};
@@ -45,6 +46,7 @@ export default function InstitutionPanel({scope}){
   </div>}
   {page!=='units'&&page!=='sla'&&<div className="grs-card"><h3>{page==='memberships'?'Verified staff membership records':'Redacted administration events'}</h3><p className="grs-admin-hint">{page==='memberships'?'Read-only directory. No account emails, credentials, or role changes are exposed.':'Only event type, unit reference, revision and time are displayed.'}</p>{!rows.length&&!loading?<p className="grs-placeholder">No records available.</p>:<div className="grs-list">{rows.map(row=><div key={row.id} className="grs-row grs-admin-record"><div><small>{page==='memberships'?'Account · '+row.accountId.slice(-8).toUpperCase():'Unit · '+row.unitId.slice(-8).toUpperCase()}</small><strong>{page==='memberships'?row.role:row.kind}</strong><span>{page==='memberships'?(row.verifiedAt?'Membership verified':'Pending verification'):'Revision '+row.revision+' · '+new Date(row.at).toLocaleString()}</span></div>{page==='memberships'&&<span className={'grs-state '+(row.active?'is-success':'')}>{row.active?'Active':'Inactive'}</span>}</div>)}</div>}{cursors[page]&&<button className="grs-secondary grs-next" disabled={loading||busy} onClick={()=>refresh(page,cursors[page])}>Load more records</button>}</div>}
   {page==='sla'&&<SlaPolicyPanel key={scope} scope={scope}/>}
+  {page==='memberships'&&<EmailDeliveryTest key={scope+':email-test'} scope={scope}/>}
   {page==='memberships'&&<GovernancePanel key={scope} scope={scope} memberships={pages.memberships} onRefreshMembers={()=>refresh('memberships')}/>}
  </section>;
 }

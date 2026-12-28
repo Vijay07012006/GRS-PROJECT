@@ -9,11 +9,15 @@
     "build:demo": "vite build --config vite.demo.config.js --mode grs-static-demo",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:preview": "vite build --config vite.preview.config.js",
+    "build:edge-preview": "vite build --config vite.edge-preview.config.js",
+    "test:edge-assets": "npm run build:preview && npm run build:edge-preview && node --test test/canonical-edge-assets.check.mjs"
   },
   "dependencies": {
     "axios": "^1.15.0",
     "bootstrap": "^5.3.8",
+    "qrcode-generator": "2.0.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-router-dom": "^7.14.0"

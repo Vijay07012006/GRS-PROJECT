@@ -28,3 +28,5 @@ deploy.md
 *.pfx
 
 client/dist-demo/
+client/dist-preview/
+client/dist-edge-preview/

@@ -32,6 +32,12 @@ export function canShowTransitionReceipt(role,receipt){return typeof receipt?.ti
 // UI summaries only describe the currently loaded authorized response page.
 // Auditors never receive SLA, priority, assignee or narrative-derived metrics.
 export const queueTitles={Student:'My grievances',Triage:'Intake queue',Resolver:'Assigned cases',Supervisor:'Resolution oversight',Auditor:'Redacted audit register'};
+export const dashboardTitles={Student:'Student workspace',Triage:'Intake & triage',Resolver:'Resolution workspace',Supervisor:'Resolution oversight',InstitutionAdmin:'Institution settings',Auditor:'Audit & accountability'};
+export function emptyQueueMessage(role,filtered=false,pageNumber=1){
+ if(filtered||pageNumber>1)return 'No matching cases on this page. Clear filters or try another result page.';
+ return ({Student:'You have no grievances yet. Submit a request to start tracking it here.',Triage:'There are no cases awaiting triage in your current scope.',Resolver:'There are no cases assigned to you in this workspace.',Supervisor:'There are no cases requiring oversight in your current scope.',Auditor:'There are no redacted records in your current audit scope.'})[role]||'No cases are available in your current scope.';
+}
+
 export function pageMetrics(role,items){
  const loaded=items.length,count=states=>items.filter(x=>states.includes(x.state)).length;
  const metric=(label,value,hint)=>({label,value,hint});

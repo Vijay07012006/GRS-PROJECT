@@ -1,0 +1,4 @@
+.student-fixture-shell{display:block;min-height:100svh}.student-fixture-main{max-width:950px!important;margin:auto}
+.student-fixture-header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:20px}.student-fixture-header>div{min-width:0;flex:1 1 min(100%,260px)}
+.student-fixture-header h1{font-size:clamp(26px,4vw,40px);line-height:1.15;margin:0}.student-fixture-header p:not(.grs-eyebrow){color:var(--muted);margin:8px 0 0}
+.student-fixture-card{max-width:760px;display:grid;gap:12px}.student-fixture-card h2{font-size:clamp(20px,3vw,27px);margin:0;line-height:1.2}.student-fixture-card p{color:var(--muted);margin:0}.student-fixture-card .grs-form input,.student-fixture-card .grs-form select{font-size:16px}.student-fixture-operations{display:grid;gap:16px;min-width:0}

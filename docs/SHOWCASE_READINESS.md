@@ -1,30 +1,51 @@
 # Release readiness
 
-GRS is a portfolio engineering candidate. The fictional demo is a standalone simulation and the protected workflow is an isolated pilot. Neither is a certification for real student data.
+GRS is a portfolio engineering candidate. The public fictional demo, legacy synthetic hosted staging, guarded canonical local preview and future real-institution pilot are distinct trust boundaries. No production certification or permission to process real student data is implied.
 
-## Verified locally (2026-12-25)
-- Frozen dependency installs, 23 backend tests and 6 client tests, lint and production client build passed.
-- Actual isolated MongoDB 8.0 replica-set test at 107a356 and expanded test at dc5696d passed on Docker: case scope, role boundaries, concurrent revisions, event integrity, assignment, independent approval even after role drift, SLA, feedback, context/resolver and redacted audit, revocation. Only disposable project volumes were removed; existing containers and volumes preserved.
-- npm audit reported zero findings in both locked trees at review time. Redacted Gitleaks checks are required on tree and introduced commits; any historical exposure needs rotation and separate incident remediation.
-- Actual Chrome browser test passed against dc5696d: all six demo and authenticated roles, real MongoDB case lifecycle, persisted feedback, logout, reload, HttpOnly SameSite=Strict and no JavaScript token storage, redacted audit and 390px layout. Subsequent UI corrections add two local regressions; final revision browser recheck pending.
-- CI definitions parse and upstream action commits were verified; Dockerfile base digest is pinned from official registry metadata. The CI workflow now builds and smoke-tests the isolated release container; remote run still pending.
+## Verified canonical candidate
 
-## Release decisions
+Source commit: [531ba414](https://github.com/Vijay07012006/GRS-PROJECT/commit/531ba414e85b9ba7322c3c2a0cd2a17b2ad9dbee), draft [PR #7](https://github.com/Vijay07012006/GRS-PROJECT/pull/7), 2026-12-26. Both exact commit workflows passed: [secret prevention](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/51975301711) and [engineering checks](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/51975301726). These results describe the tested source commit, not later commits or the current deployed application.
+
+| Evidence | Verified scope |
+| --- | --- |
+| Quality | Locked installs, client and server unit tests, lint, client build, production and development dependency audit |
+| Database | Isolated actual MongoDB replica integration, transaction and scope regressions |
+| Browser | Ten successful workflow markers: staff, canonical React, passkey, owner UI, student UI, account UI, grievance UI, local preview, security UI, staff status recovery |
+| Recovery | Expired staff code after owner sign-out; authenticated status, fresh revoke, replacement and synthetic recipient acceptance |
+| Data lifecycle | Disposable and full canonical backup/restore; build and smoke-test of release container |
+| Secrets | Exact commit secret prevention passed; historical scanner alerts require distinct incident verification |
+
+The [MongoDB and browser job](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/51975301726/job/160699202754) ran actual isolated Chromium and database flows, including role boundaries, responsive states and virtual authenticator challenges. These are controlled synthetic tests, not evidence of real mailbox delivery, real school enrollment, a hosted proxy contract, production backup recovery or release availability.
+
+## Hosted engineering acceptance (2026-12-27)
+
+Latest tested candidate: [104c91ad](https://github.com/Vijay07012006/GRS-PROJECT/commit/104c91ad84ba77a80ca67b9055fa111d7babff27), stacked draft [PR #8](https://github.com/Vijay07012006/GRS-PROJECT/pull/8) (base: PR #7). Exact-commit [engineering](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/52099229639) and [secret prevention](https://github.com/Vijay07012006/GRS-PROJECT/actions/runs/52099229712) workflows passed. The private hosted synthetic preview uses a reviewed signed ingress and isolated database. Human acceptance confirmed GitHub access, private operator access, first-time owner setup, synthetic mailbox proof, authenticator and owner sign-in, and server-confirmed institution-administrator membership. Direct-origin and unauthenticated asset access remained denied in the recorded rehearsal. The complete staff/student grievance flow has isolated CI evidence, but a new hosted human grievance walkthrough is still pending.
+
+This is preview acceptance only. Production institutional identity verification, real canonical email, data governance, backup retention and recovery objectives, operational monitoring and separate release authorization are not established. No real school identities or records are permitted yet. Main remains unchanged until the stacked review and deployment effects are explicitly reviewed.
+
+### Workspace navigation and responsive presentation
+
+The workspace describes its current institution access state, shows role-specific verified actions, separates onboarding from the active workflow, and provides explicit navigation back to the school reference. Editing that reference clears the prior role and workflow view; the server still independently authorizes every operation. No school reference, membership or workflow data is persisted in browser storage. The compiled edge frontend was checked in an isolated browser with fictional response fixtures at 390, 768 and 1440 px. Actual database-backed browser acceptance remains an independent CI gate.
+
+## Acceptance and release gates
 
 | Gate | Status |
-|---|---|
-| Unit, HTTP policy and actual database integration | Passed locally |
-| Browser verification against authenticated fixture | Passed on dc5696d; final UI recheck pending |
-| Docker container build/runtime with fresh synthetic DB | Pending |
-| Remote CI & branch review | Pending |
-| Public hosting | Not deployed by this review |
-| Real student data / multi-institution production | Not approved |
+| --- | --- |
+| Account settings, authentication, passkeys, role-bound staff/student onboarding | Verified in isolated canonical CI; physical-device passkey behavior separately exercised on an earlier local preview |
+| Invitation expiry recovery | Verified on the exact source candidate; fresh human walkthrough pending |
+| Tenant-scoped case lifecycle and redacted auditing | Verified in isolated CI; real institutional authorization and privacy policies pending |
+| Browser responsiveness and accessibility regression | Automated representative viewport and interaction checks passed; independent real-device/assistive review pending |
+| Hosted canonical preview | Private synthetic edge preview: ingress and isolated database verified; owner and institution-administrator acceptance completed; hosted grievance walkthrough pending |
+| Real provider email and recovery | Canonical preview captures synthetic codes only; live controlled delivery, sender verification and independent recovery procedure remain gates |
+| Backup/recovery and operational assurance | Synthetic rehearsal passed; hosted encrypted retention, recovery ownership, monitored incident response and actual recovery objectives remain unverified |
+| Real-school pilot and public showcase | Not approved; explicit release review and authorization required |
 
-## Safe deployment plan
-1. Keep current production and existing databases untouched. Check repository hosting auto-deploy triggers before any remote push.
-2. Publish a separate fictional static demo only after browser review; expose no API routes, login or real records on that host. Use the interactive demo route and label every metric as simulated.
-3. The protected pilot is restricted to the marked disposable local replica-set fixture. See [identity and recovery release gates](IDENTITY_RELEASE_GATES.md). The production startup guard refuses protected workflow activation; do not bypass it to host the protected workflow. A future hosted real-data version requires separate identity proofing, architecture, privacy and security review.
-4. Retire or scope legacy routes, verify HTTPS cookies/origin/CSP, secure role provisioning, backups/restore, retention, privacy and shared rate limits; test cross-institution isolation on the release candidate. Review migration and rollback before any real data.
-5. Run remote CI and container checks, review exact deployment target and obtain approval before actual release. No production deployment, GitHub push or merge occurred during this local review.
+## Safe next steps
 
-No green test can prove absence of every vulnerability. Keep dependency and secret checks continuously active, with targeted regression cases for every access-control change.
+1. Keep existing deployments, real databases and active local sessions untouched until the exact target is independently reviewed. A local preview restart discards only its owned synthetic state; obtain confirmation before replacing the active session.
+2. Run the user walkthrough with the verified private preview: owner and independent operator, intended staff invitation recovery, student eligibility review/activation, and role-scoped grievance lifecycle. Use fictional identities and narratives only. Do not require a repeat of workflows already adequately demonstrated unless the acceptance owner requests it.
+3. Resolve outstanding historical credential alerts by exact occurrence, not by inferring safety from a green current scan. Review cross-tenant isolation, session/recovery policy, privacy/retention, dependency risk and restricted backup restore. See [identity release gates](IDENTITY_RELEASE_GATES.md), [production roadmap](PRODUCTION_ROADMAP.md) and [provider and principal gates](PRODUCTION_PILOT_PROVIDER_AND_PRINCIPALS.md).
+4. Independently verify exact trusted ingress and service prerequisites before any private hosted preview. Never relax an ingress, role, identity or schema guard just to complete a deployment. No real email or student record until the separate approval and provider/institution checks pass.
+5. Obtain separate approval for merge, deployment, real-data pilot or showcase. Public materials use the separate fictional demo and authorized redacted artifacts, never a private portal session or actual school data.
+
+Security scanning and automated tests are point-in-time evidence. No software can be declared free of every vulnerability.

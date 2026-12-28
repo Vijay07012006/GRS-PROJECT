@@ -1,0 +1,76 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {generateKeyPairSync,randomBytes,sign}=require('node:crypto');
+const mongoose=require('mongoose');
+const {openDisposable,closeDisposable}=require('../identity/production-migration-disposable');
+const {migrate}=require('../identity/production-identity-migration');
+const {createCanonicalPilotAuth}=require('../identity/production-auth-core');
+const {keyString}=require('../identity/production-registry');
+const {registerFixtureSchool,signedGovernance}=require('./canonical-registry-fixture');
+const {proofPayload,PROOF_TTL}=require('../identity/production-owner-proof');
+const {createProvisioningCapture,provisioningPayload,TTL}=require('../identity/production-account-provisioning');
+const {createMembershipCapture}=require('../identity/production-memberships');
+const {totp}=require('../identity/mfa-crypto');
+const oid=()=>String(new mongoose.Types.ObjectId());
+const deny=e=>['AUTH_UNAVAILABLE','OWNER_BOOTSTRAP_UNAVAILABLE','THROTTLED'].includes(e?.code);
+function decode(v){let a=0,n=0;const b=[];for(const c of v){a=(a<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);n+=5;if(n>=8){n-=8;b.push((a>>>n)&255);}}return Buffer.from(b);}
+const signReceipt=(keys,payload,serialize)=>({payload,signature:sign(null,serialize(payload),keys.privateKey).toString('base64url')});
+test('v7 governed registry: registered school and department, exact scoped signer rotation/revocation and atomic command replay',async()=>{
+ const fixture=await openDisposable();let core,other;const seeds=[];
+ try{
+  const {connection,marker,db}=fixture;await migrate(connection,marker);let now=Date.now();
+  const platform=generateKeyPairSync('ed25519'),mail=generateKeyPairSync('ed25519'),school=generateKeyPairSync('ed25519'),foreign=generateKeyPairSync('ed25519'),registrar=generateKeyPairSync('ed25519'),nextRegistrar=generateKeyPairSync('ed25519'),records=generateKeyPairSync('ed25519');
+  const capture=[],cfg={connection,marker,sessionKey:randomBytes(32),mfaKey:randomBytes(32),ceremonyKey:randomBytes(32),rateKey:randomBytes(32),platformGovernancePublicKey:platform.publicKey,mailboxPublicKey:mail.publicKey,provisioningMaterial:randomBytes(32),provisioningDelivery:createProvisioningCapture(m=>{capture.push(m);return true;}),membershipProofKey:randomBytes(32),membershipDelivery:createMembershipCapture(m=>{capture.push(m);return true;}),clock:()=>now};
+  core=await createCanonicalPilotAuth(cfg);other=await createCanonicalPilotAuth(cfg);
+  const a=oid(),b=oid(),dept=oid(),foreignDept=oid(),email='registry-owner@example.invalid';
+  await assert.rejects(core.prepareOwner({institutionId:a,email}),deny);
+  const command=(institutionId,action,opts={},key=platform)=>signedGovernance(key,now,{institutionId,action,...opts});
+  await assert.rejects(core.registry.apply(command(a,'register-school',{label:'Synthetic school'},school)),deny);
+  const registration=command(a,'register-school',{label:'Synthetic school'}),race=await Promise.allSettled([core.registry.apply(registration),other.registry.apply(registration)]);
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1);assert.equal(await db.collection('pilot_governance_receipts').countDocuments(),1);
+  await assert.rejects(core.prepareOwner({institutionId:a,email}),deny);
+  const apply=(action,opts)=>core.registry.apply(command(a,action,opts));
+  await assert.rejects(apply('set-signer',{purpose:'owner',publicKey:keyString(platform.publicKey)}),deny);
+  await assert.rejects(apply('set-signer',{purpose:'owner',publicKey:keyString(mail.publicKey)}),deny);
+  await apply('set-signer',{purpose:'owner',publicKey:keyString(school.publicKey)});
+  await apply('set-signer',{purpose:'provisioning',publicKey:keyString(registrar.publicKey)});
+  await apply('set-signer',{purpose:'eligibility',publicKey:keyString(records.publicKey)});
+  await apply('register-department',{departmentId:dept,label:'Synthetic department'});
+  await registerFixtureSchool(core,{platform,institutionId:b,owner:foreign.publicKey,departmentIds:[foreignDept],now});
+  await assert.rejects(core.registry.apply(command(b,'set-signer',{purpose:'provisioning',publicKey:keyString(registrar.publicKey)})),deny);
+  await assert.rejects(core.registry.apply(command(b,'register-department',{departmentId:dept,label:'Duplicate'})),deny);
+  async function ownerAttempt(key,address){
+   const setup=await core.prepareOwner({institutionId:a,email:address}),seed=decode(setup.setupKey),password=randomBytes(24).toString('base64url');seeds.push(seed);
+   const base={institutionId:a,email:address,ceremonyId:setup.ceremonyId,issuedAt:now,expiresAt:now+PROOF_TTL};
+   const input={approval:signReceipt(key,{...base,purpose:'institution-owner-approval'},proofPayload),possession:signReceipt(mail,{...base,purpose:'mailbox-owner-possession'},proofPayload),password,authenticatorCode:totp(seed,Math.floor(now/30000))};
+   return {setup,input,seed,password};
+  }
+  const wrong=await ownerAttempt(foreign,'foreign-signature@example.invalid');await assert.rejects(core.bootstrapOwner(wrong.setup.handle,wrong.input),deny);
+  const right=await ownerAttempt(school,email),owner=await core.bootstrapOwner(right.setup.handle,right.input);assert.equal(owner.status,'created');
+  const approval=(address,key=registrar)=>signReceipt(key,{purpose:'student-account',institutionId:a,email:address,approvalId:randomBytes(32).toString('base64url'),issuedAt:now,expiresAt:now+TTL},provisioningPayload);
+  const first=await core.accountProvisioning.begin({approval:approval('rotated@example.invalid')});
+  await apply('set-signer',{purpose:'provisioning',expectedRevision:0,publicKey:keyString(nextRegistrar.publicKey)});
+  await assert.rejects(core.accountProvisioning.verify(first.handle,first.csrf,{code:capture.at(-1).otp}),deny);
+  await assert.rejects(core.accountProvisioning.begin({approval:approval('obsolete@example.invalid')}),deny);
+  await assert.rejects(apply('set-signer',{purpose:'provisioning',expectedRevision:1,publicKey:keyString(registrar.publicKey)}),deny);
+  const second=await core.accountProvisioning.begin({approval:approval('new-student@example.invalid',nextRegistrar)});
+  const proof=await core.accountProvisioning.verify(second.handle,second.csrf,{code:capture.at(-1).otp}),seed=decode(proof.setupKey),password=randomBytes(24).toString('base64url');seeds.push(seed);
+  await core.accountProvisioning.complete(second.handle,second.csrf,{password,authenticatorCode:totp(seed,Math.floor(now/30000))});
+  now+=30000;const studentSession=await core.login({email:'new-student@example.invalid',password,authenticatorCode:totp(seed,Math.floor(now/30000))});
+  const fresh=()=>{now+=30000;return {currentPassword:password,authenticatorCode:totp(seed,Math.floor(now/30000))};};
+  await assert.rejects(core.memberships.beginStudent(studentSession.bearer,studentSession.csrf,{institutionId:a,departmentId:foreignDept,...fresh()}),deny);
+  await assert.rejects(core.memberships.beginStudent(studentSession.bearer,studentSession.csrf,{institutionId:a,departmentId:oid(),...fresh()}),deny);
+  const started=await core.memberships.beginStudent(studentSession.bearer,studentSession.csrf,{institutionId:a,departmentId:dept,...fresh()});
+  await apply('disable-department',{departmentId:dept,expectedRevision:0});
+  await assert.rejects(core.memberships.pendingStatus(studentSession.bearer,{institutionId:a,departmentId:dept,pendingId:started.pendingId}),deny);
+  await assert.rejects(core.memberships.verifyStudent(studentSession.bearer,studentSession.csrf,{institutionId:a,departmentId:dept,pendingId:started.pendingId,code:capture.at(-1).otp,...fresh()}),deny);
+  const staleRotation=command(a,'set-signer',{purpose:'provisioning',expectedRevision:1,publicKey:keyString(generateKeyPairSync('ed25519').publicKey)});
+  await apply('revoke-signer',{purpose:'provisioning',expectedRevision:1});await assert.rejects(core.registry.apply(staleRotation),deny);
+  await assert.rejects(core.accountProvisioning.begin({approval:approval('revoked@example.invalid',nextRegistrar)}),deny);
+  now+=30000;const ownerSession=await core.login({email,password:right.password,authenticatorCode:totp(right.seed,Math.floor(now/30000))});
+  assert.equal((await core.ownerContext(ownerSession.bearer,a)).role,'InstitutionAdmin');
+  await apply('disable-school',{expectedRevision:0});
+  await assert.rejects(core.ownerContext(ownerSession.bearer,a),deny);await assert.rejects(core.prepareOwner({institutionId:a,email}),deny);
+  assert.equal(await db.collection('pilot_institutions').countDocuments({active:true}),1);assert.equal(await db.collection('pilot_governance_receipts').countDocuments(),await db.collection('pilot_audit').countDocuments({event:'registry_governance'}));
+ }finally{core?.dispose();other?.dispose();seeds.forEach(s=>s.fill(0));await closeDisposable(fixture,{drop:true});}
+});

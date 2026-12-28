@@ -1,0 +1,39 @@
+# Dedicated private synthetic signed-edge image. Same reviewed official base
+# pin as the default image; no build ARG, credential, provider or env fallback.
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS edge-client-build
+WORKDIR /build/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY client/src/ ./src/
+COPY client/preview/ ./preview/
+COPY client/edge-preview/ ./edge-preview/
+COPY client/vite.edge-preview.config.js ./
+RUN npm run build:edge-preview
+
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS edge-server-deps
+WORKDIR /build/server
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev --no-fund --no-audit
+
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS edge-runtime
+WORKDIR /app
+ENV NODE_ENV=production
+# Root-owned immutable application source, run only as the unprivileged user.
+# Required transitive module directories, no alternate launcher, seed or test.
+COPY --chown=0:0 server/package.json /app/server/package.json
+COPY --chown=0:0 server/edge-preview-runtime.js /app/server/edge-preview-runtime.js
+COPY --chown=0:0 server/config/ /app/server/config/
+COPY --chown=0:0 server/identity/ /app/server/identity/
+COPY --chown=0:0 server/institution/ /app/server/institution/
+COPY --chown=0:0 server/notifications/ /app/server/notifications/
+COPY --chown=0:0 server/workflow/ /app/server/workflow/
+COPY --chown=0:0 edge/edge-request-protocol.mjs edge/edge-worker-handler.mjs edge/origin-admission.mjs edge/edge-request-bridge.mjs /app/edge/
+COPY --from=edge-server-deps --chown=0:0 /build/server/node_modules /app/server/node_modules
+COPY --from=edge-client-build --chown=0:0 /build/client/dist-edge-preview /app/client/dist-edge-preview
+USER node
+WORKDIR /app/server
+# F3 requires explicit external config, including PORT. No unsigned HTTP
+# readiness route and no default port/environment to enable another mode.
+HEALTHCHECK NONE
+ENTRYPOINT ["node","/app/server/edge-preview-runtime.js"]
+CMD []

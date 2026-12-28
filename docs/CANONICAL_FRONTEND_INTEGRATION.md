@@ -1,0 +1,34 @@
+# Canonical onboarding frontend integration handoff
+
+**Status: unmounted component contract only, not a production identity portal.** The current application and legacy/synthetic routes are unchanged. The actual canonical staff invitation API exists only in the owned loopback disposable integration adapter. Student activation and global email change currently expose guarded service-level operations, not browser endpoints. No browser route for them is implied by this document.
+
+## Scope and practical UX
+
+| Actor | Verified source of authority | UI sequence | Must never happen |
+|---|---|---|---|
+| Independently provisioned school owner | Current authenticated account, exact school, current InstitutionAdmin membership **and** separate owner grant rechecked by the server | Select authorized institution; invite existing target; choose fixed operational role; fresh current password + authenticator; read delivery outcome; revoke current invitation if still eligible | No create-owner option, no email-as-owner assumption, no tenant ID editable after scope selection |
+| Invited staff member | Current authenticated canonical account, precise invitation recipient and school | Enter independently shared invitation reference + emailed code + fresh proof; server receipt shows fixed role; fresh independent password/TOTP again to accept; reload actual school membership | No role selector, no client-edited revision, no automatic acceptance, no access from mailbox proof alone |
+| Student | Current canonical identity, independently approved school enrollment; pending email receipt does not grant access | Start reviewed account/eligibility workflow; verify mailbox; wait for independently reviewed eligibility; prove current account and activate the exact approved record; reload school context | No legacy raw registration/guardian impersonation; no unverified student record or tenant privilege creation |
+| Email change | Current account holder; relevant school contact policy separately reviewed | Request new address with fresh password/MFA; separately prove both old and new mailboxes; display server-confirmed progress; fresh proof + exact revision to commit; session invalidation and new sign-in | No administrator changing somebody else's global login; no direct DB email substitution; no OTP bypass if old mailbox lost |
+
+## Implemented reusable contract
+
+The unmounted `CanonicalStaffInvitation` component supplies an explicit fixture-only enable gate, school-scoped owner and recipient forms, native labels, masked password/codes, minimum usable controls, responsive receipts and confirmed status messages. Its injected transport must be supplied by the authenticated fixture shell; the component cannot authenticate, fetch or route by itself. It builds only the documented exact staff HTTP request fields, rejects unexpected role/identity/session claims and validates exact returned states, institution/role/invitation, membership ID and revisions before displaying confirmation. A failed or unavailable response is generic; it never displays raw provider/backend errors or auto-retries. No server or application route imports the component. Do not mount it against hosted staging.
+
+Owner revocation is restricted to the last exact issued receipt: if recipient proof or another transition already changed its revision, the server must refuse it. A reviewed owner directory/status endpoint is necessary before arbitrary invitation management; do not infer such endpoint from the database. Recipient acceptance uses the exact successful verification receipt, never a freeform expected revision. Proof values are cleared immediately on submit, not kept in React state, storage, URLs, analytics or receipt.
+
+The current fixture transport must manage same-origin headers, HttpOnly loopback fixture cookies, in-memory per-session CSRF and abort signal. Production transport is deliberately absent. Add actual session/capability and current-context endpoints in a separate reviewed release. On logout, session change or school navigation, abort in-flight operations and unmount the prior scope. Never treat a UI mode or role badge as authorization.
+
+## Completion order
+
+1. Independently reviewed canonical credential/session/owner establishment, data migration and dedicated restricted production environment. Never reuse synthetic login or old school data.
+2. Integrate the staff workflow against actual reviewed HTTP contracts and capability/receipt retrieval, secure production session and distributed rate/CSRF checks; verify two separately authenticated recipients and cross-school denials. Wire provider only after approved recipient/data isolation, verified sender, quotas and abuse handling.
+3. Introduce actual student enrollment endpoints with minimal pending identity DTO, separately scoped eligibility review, receipt/revision and stable account binding. Replace legacy registration entry point rather than enabling it. Design guardian/delegated access separately.
+4. Introduce dual-mailbox address-change HTTP contract; design institutional contact approval and audited recovery as distinct from global login ownership. Preserve passkeys and memberships by stable identity, invalidate old sessions, and test reauthentication.
+5. Run independent adversarial and multi-viewport browser tests on the exact deployed candidate, including permission denial, expiry, duplicate/replay, concurrent changes, serialized no-secret DTOs, slow/error states, storage/privacy and keyboard navigation. No real school data until every production gate is satisfied.
+
+Do not claim a frontend feature is shipped because an internal component or isolated service compiles.
+
+## Component verification evidence
+
+The frontend lint, all 22 frontend Node tests (including four persistent exact-contract regressions), production Vite build and static demo Vite build passed locally. The two release bundles retained the existing responsive baseline artifact names and contained no canonical fixture route/UI markers. The unmounted React component was compiled separately through a temporary Vite entry and exercised with Chromium using a test-only in-memory adapter implementing the exact disposable HTTP receipt shape. The local temporary harness checked 49 state/viewport combinations at 320, 390, 600, 768, 1024, 1280 and 1920 pixels; disabled fixture gate, keyboard focus after a receipt, issue/revoke, verify/accept with locked revision, password/code clearing, generic failures, dark appearance, no external request and no browser storage writes passed. That harness is not part of the production or demo entry and does not prove Mongo-backed React transport, production authentication or real delivery. The existing disposable staff HTTP/browser integration remains the independent backend-integrated evidence until this component is explicitly wired into the reviewed fixture shell.

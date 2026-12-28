@@ -27,13 +27,44 @@ jobs:
       - run: npm run lint --prefix client
       - run: npm run build --prefix client
       - run: npm test --prefix server
+      - name: Verify isolated signed-edge protocol and adapters
+        run: node --test edge/edge-request-protocol.test.mjs edge/edge-worker-handler.test.mjs edge/origin-admission.test.mjs
+      - name: Verify independent edge configuration and catalog contracts
+        run: node --test server/identity/edge-preview-contract.test.js
+      - name: Verify isolated legacy and edge browser builds
+        run: npm run test:edge-assets --prefix client
+      - name: Verify edge runtime context and request bridge contracts
+        run: node --test server/identity/edge-preview-context.test.js server/identity/edge-quota-queue.test.js edge/edge-request-bridge.test.mjs
+      - name: Verify route-sensitive edge browser header contract
+        run: node --test edge/edge-canonical-browser-header-plan.test.mjs
+      - name: Verify concrete Cloudflare Worker binding and identity contract
+        run: node --test edge/edge-worker-entrypoint.test.mjs
+      - name: Verify isolated GitHub OAuth gateway and SQLite state
+        run: node --test edge/github-oauth-worker.test.mjs
+      - name: Verify offline generated Worker assets match exact edge build
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$(mktemp)"
+          cp edge/worker-assets.generated.mjs "$temp"
+          trap 'cp "$temp" edge/worker-assets.generated.mjs; rm -f "$temp"' EXIT
+          node edge/generate-worker-assets.mjs
+          node --input-type=module -e 'import assert from "node:assert/strict";import {createRequire} from "node:module";import {workerAssets} from "./edge/worker-assets.generated.mjs";const require=createRequire(import.meta.url);const a=require("./server/identity/edge-preview-assets.js").readEdgeAssets();assert.deepEqual(workerAssets.assetPaths,a.assetPaths);assert.equal(workerAssets.digest,a.digest);console.log("EDGE_WORKER_ASSET_PARITY_OK");'
+          cp "$temp" edge/worker-assets.generated.mjs
+          git diff --exit-code -- edge/worker-assets.generated.mjs
+      - name: Verify fixed compiled edge asset loader
+        run: node -e "if(require('./server/identity/edge-preview-assets.js').readEdgeAssets().assetPaths.length!==2)process.exit(1)"
+      - name: Verify exact owned HTTPS mapping and certificate
+        run: node --test edge/edge-https-mapping.test.mjs
+      - name: Verify combined synthetic signed-edge transport
+        run: node --test edge/signed-edge-combined.test.mjs
       - name: Audit production and development dependency trees
         run: |
           npm audit --prefix server --audit-level=high
           npm audit --prefix client --audit-level=high
   mongo-replica-set:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 50
     env:
       COMPOSE_PROJECT_NAME: grs-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -60,15 +91,40 @@ jobs:
           done
           exit 1
       - run: npm run test:integration --prefix server
+      - name: Verify isolated signed-edge Mongo nonce replay boundary
+        run: node --test edge/edge-disposable-nonce-store.integration.test.mjs
+      - name: Verify combined signed-edge transport with owned CI Mongo replay store
+        run: node --test edge/signed-edge-combined.integration.test.mjs
+      - name: Verify dedicated edge context and durable quota on owned CI Mongo
+        run: node --test server/identity/edge-preview-context.integration.test.js
+      - name: Verify canonical edge authentication and exact RP on owned CI Mongo
+        run: node --test server/integration/production-edge-auth-mongo.test.js
+      - name: Verify canonical edge HTTP denies missing signed admission on owned CI Mongo
+        run: node --test server/integration/production-edge-http-guard-mongo.test.js
+      - name: Verify actual signed edge bridge and replay on owned CI Mongo
+        run: node --test edge/edge-production-bridge.integration.test.mjs
+      - name: Verify scoped synthetic edge governance on owned CI Mongo
+        run: node --test server/integration/production-edge-fixture-mongo.test.js
+      - name: Verify independent synthetic operator proof and read-once mailbox on owned CI Mongo
+        run: node --test server/integration/production-edge-operator-mongo.test.js
       - name: Verify disposable backup and restore
         run: bash scripts/ci-backup-restore.sh
-      - name: Build both production and fictional static UI
+      - name: Verify full canonical backup and restore
+        run: node --test server/integration/canonical-backup-restore-mongo.test.js
+      - name: Build production, fictional, and private preview UI
         run: |
           npm ci --prefix client --no-fund --no-audit
           npm run build --prefix client
           npm run build:demo --prefix client
+          cd client && npx --no-install vite build --config vite.preview.config.js
+      - name: Build exact isolated edge assets
+        run: npm run build:edge-preview --prefix client
+      - name: Verify actual dedicated edge runtime gate and canonical dispatch on owned CI Mongo
+        run: node --test server/integration/edge-preview-runtime-mongo.test.js
       - name: Install locked Chromium test browser
         run: cd server && npx --no-install playwright install --with-deps chromium
+      - name: Verify offline cross-site GitHub OAuth browser callback
+        run: node --test edge/github-oauth-browser.integration.test.mjs
       - name: Isolated browser workflow verification
         run: npm run test:browser --prefix server
       - name: Build and smoke-test release container
@@ -98,6 +154,38 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/v2/context")" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' "http://$addr/api/auth/session")" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://wrong.example.invalid' "http://$addr/api/student/login")" = 403
+      - name: Build and verify dedicated edge container without runtime credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="grs-private-edge-ci:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --pull --file Dockerfile.edge-preview --tag "$image" .
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = node
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["node","/app/server/edge-preview-runtime.js"]'
+          case "$(docker image inspect --format '{{json .Config.Cmd}}' "$image")" in '[]'|null) ;; *) exit 1 ;; esac
+          for arg in '' '--unexpected'; do
+            set +e
+            if [ -z "$arg" ]; then
+              output=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" 2>&1)
+            else
+              output=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" "$arg" 2>&1)
+            fi
+            status=$?
+            set -e
+            test "$status" = 1
+            test "$output" = 'EDGE_PREVIEW_STARTUP_REFUSED'
+            unset output
+          done
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const assert=require("node:assert/strict"); const fs=require("node:fs"); const assets=require("/app/server/identity/edge-preview-assets").readEdgeAssets(); assert(assets.assetPaths.length===2); assert(!fs.existsSync("/app/client/dist-preview")); assert(!fs.existsSync("/app/server/server.js")); assert(!fs.existsSync("/app/server/integration")); assert.equal(typeof require("/app/server/identity/edge-preview-runtime").createEdgePreviewRuntime,"function"); console.log("EDGE_CONTAINER_ASSET_MODULE_OK");'
+      - name: Verify exact HTTPS signed edge browser transport
+        run: node --test edge/edge-https-browser.test.mjs
+      - name: Verify actual edge bridge HTTPS browser with owned CI Mongo
+        run: node --test edge/edge-https-browser.integration.test.mjs
+      - name: Verify full actual canonical edge owner and passkey browser workflow
+        run: node --test --test-concurrency=1 --test-name-pattern='^guarded full edge owner/password/TOTP/passkey registration, login, revoke and logout$' edge/edge-canonical-browser.integration.test.mjs
+      - name: Verify full actual canonical edge onboarding and grievance browser workflow
+        run: node --test --test-concurrency=1 --test-name-pattern='^guarded full edge onboarding, student grievance lifecycle, role and wrong-scope denial$' edge/edge-canonical-browser.integration.test.mjs
       - name: Remove this run's disposable test resources
         if: always()
         run: docker compose -f compose.integration.yml down --volumes

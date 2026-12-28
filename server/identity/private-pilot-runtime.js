@@ -1,0 +1,115 @@
+'use strict';
+const express=require('express'),helmet=require('helmet'),{timingSafeEqual}=require('node:crypto'),{isIP}=require('node:net');
+const {readPrivatePilotConfig}=require('../config/private-pilot-config');
+const {connectVerifiedPilot}=require('../config/private-pilot-connector');
+const {assertAuthenticatedPilotPrincipal}=require('../config/production-principal-verification');
+const {MARKER,MARKER_ID,SCOPE,assertMarker}=require('./private-pilot-catalog');
+const refuse=()=>{throw Error('Private pilot startup refused');};
+const REMOTE=ip=>typeof ip==='string'&&ip.startsWith('::ffff:')?ip.slice(7):ip;
+function authorizeHealth(req,config){
+ const host=new URL(config.origin).host,ip=REMOTE(req.socket?.remoteAddress),forwarded=req.get('x-forwarded-for'),origin=req.get('origin'),auth=req.get('authorization');
+ if(!config.proxyIps.includes(ip)||req.get('host')!==host||req.get('x-forwarded-proto')!=='https'||
+   (req.get('x-forwarded-host')!==undefined&&req.get('x-forwarded-host')!==host)||(req.get('x-forwarded-port')!==undefined&&req.get('x-forwarded-port')!=='443')||
+   req.get('forwarded')!==undefined||req.get('x-real-ip')!==undefined||typeof forwarded!=='string'||!isIP(forwarded)||origin!==undefined&&origin!==config.origin||
+   typeof auth!=='string'||! /^Bearer [a-f0-9]{64}$/.test(auth))return false;
+ return timingSafeEqual(Buffer.from(auth.slice(7),'hex'),Buffer.from(config.healthKey,'hex'));
+}
+async function openPrivateRuntime(env,{connect,clock=Date.now}={}){
+ const config=readPrivatePilotConfig(env,'runtime'),verified=await connectVerifiedPilot(config,'runtime',connect?{connect}:{});
+ const {connection,replicaSet}=verified;
+ async function ready(recheck=true){
+  if(recheck)await assertAuthenticatedPilotPrincipal(connection,{host:config.host,kind:'runtime'});
+  const now=clock();if(!Number.isSafeInteger(now)||now<0)refuse();
+  const marker=await connection.db.collection(MARKER).findOne({_id:MARKER_ID});
+  if(await connection.db.collection(MARKER).countDocuments({},{limit:2})!==1)refuse();
+  assertMarker(marker,config,replicaSet,'ready',now);
+ }
+ try{
+  // Principal already verified by connector. App and routes do not exist
+  // until exact signed real marker and private activation digest pass.
+  await ready(false);
+  const app=express();app.disable('x-powered-by');app.set('trust proxy',false);
+  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'none'"],frameAncestors:["'none'"],baseUri:["'none'"]}}}));
+  app.use((_req,res,next)=>{res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');next();});
+  app.get('/health/private',async(req,res)=>{
+   if(!authorizeHealth(req,config))return res.status(403).json({error:'UNAVAILABLE'});
+   try{await ready();return res.json({status:'ready',scope:SCOPE});}catch{return res.status(503).json({error:'UNAVAILABLE'});}
+  });
+  // Deliberately no public health, owner, auth, staff, student, legacy or
+  // arbitrary route injection. Health-only certificate cannot approve them.
+  app.use((_req,res)=>res.status(404).json({error:'NOT_FOUND'}));
+  return {app,port:config.port,scope:SCOPE,close:verified.close};
+ }catch{await verified.close().catch(()=>{});refuse();}
+}
+module.exports={openPrivateRuntime,authorizeHealth};
+
+// Separate, non-mounted identity-provider boundary. A health-only marker is
+// necessary but not sufficient: the independently anchored release signature
+// must bind reviewer public keys, proposal and exact provider policy.
+const {createHash,createPublicKey,verify}=require('node:crypto');
+const {proposalDigest,verifyIdentityReadiness}=require('./private-pilot-identity-readiness');
+const PROVIDER_GATES=new WeakMap(),PROVIDER_SCOPE='private-identity-provider-v8';
+const keyDigest=k=>createHash('sha256').update(k.export({type:'spki',format:'der'})).digest('hex');
+const reservationDigest=k=>createHash('sha256').update('grs:private-provider-reservation-key:v8:').update(k).digest('hex');
+const validHex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+function providerReleaseBytes(p){
+ if(!exact(p,['scope','proposalDigest','registryKeyDigest','providerKeyDigest','securityKeyDigest','reservationKeyDigest','issuedAt','expiresAt'])||p.scope!==PROVIDER_SCOPE||![p.proposalDigest,p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest,p.reservationKeyDigest].every(validHex)||!Number.isSafeInteger(p.issuedAt)||!Number.isSafeInteger(p.expiresAt)||p.issuedAt<0||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>86400000)refuse();
+ return Buffer.from(JSON.stringify(['grs:private-identity-provider-release:v8',p.scope,p.proposalDigest,p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest,p.reservationKeyDigest,p.issuedAt,p.expiresAt]),'utf8');
+}
+function assertProviderRelease(approval,config,proposal,keys,reservationKey,now){
+ if(!exact(approval,['payload','signature'])||typeof approval.signature!=='string'||! /^[A-Za-z0-9_-]{86}$/.test(approval.signature))refuse();
+ const p=approval.payload,b=providerReleaseBytes(p),s=Buffer.from(approval.signature,'base64url');
+ if(s.toString('base64url')!==approval.signature||p.proposalDigest!==proposalDigest(proposal)||p.issuedAt<proposal.issuedAt||p.issuedAt>now||p.expiresAt>proposal.expiresAt||now>=p.expiresAt||p.reservationKeyDigest!==reservationDigest(reservationKey)||p.registryKeyDigest!==keyDigest(keys.registry)||p.providerKeyDigest!==keyDigest(keys.provider)||p.securityKeyDigest!==keyDigest(keys.security)||[p.registryKeyDigest,p.providerKeyDigest,p.securityKeyDigest].includes(keyDigest(config.releasePublicKey))||!verify(null,b,config.releasePublicKey,s))refuse();
+}
+async function openIdentityProviderBoundary(env,{proposal,receipts,keys,approval,policy,reservationKey,connect,clock=Date.now}={}){
+ // Strict dedicated invocation; never accepted by health-only/legacy startup.
+ // Separate reviewed operational process must load the signed receipts and
+ // private key from trusted files/secret manager, never from HTTP input.
+ if(env?.GRS_CANONICAL_PILOT_MODE!=='private-provider-candidate'||env.GRS_PILOT_RUNTIME_CONFIRMATION!=='PRIVATE_PROVIDER_CANDIDATE_V8'||!Buffer.isBuffer(reservationKey)||reservationKey.length!==32||typeof clock!=='function')refuse();
+ const config=readPrivatePilotConfig({...env,GRS_CANONICAL_PILOT_MODE:'private-runtime',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_HEALTH_ONLY_V8'},'runtime');
+ if([config.activationKey,config.healthKey,config.marker].includes(reservationKey.toString('hex')))refuse();
+ const {providerPolicyDigest}=require('../notifications/canonical-brevo-live'),digest=providerPolicyDigest(policy);
+ if(proposal?.providerDigest!==digest)refuse();
+ const key=Buffer.from(reservationKey),stablePolicy=Object.freeze({...policy}),stableProposal=structuredClone(proposal),stableReceipts=structuredClone(receipts),stableApproval=structuredClone(approval);
+ let verified,closed=false;
+ let stableKeys;try{if(!exact(keys,['registry','provider','security'])||Object.values(keys).some(k=>k?.type!=='public'||k.asymmetricKeyType!=='ed25519'))refuse();stableKeys=Object.freeze(Object.fromEntries(['registry','provider','security'].map(kind=>[kind,createPublicKey({key:keys[kind].export({type:'spki',format:'der'}),format:'der',type:'spki'})])));}catch{key.fill(0);refuse();}
+ const auth=async()=>{
+  if(closed)refuse();const now=clock();if(!Number.isSafeInteger(now)||now<0)refuse();
+  await assertAuthenticatedPilotPrincipal(verified.connection,{host:config.host,kind:'runtime'});
+  const db=verified.connection.db,anchor=await db.collection(MARKER).findOne({_id:MARKER_ID});
+  if(await db.collection(MARKER).countDocuments({},{limit:2})!==1)refuse();
+  assertMarker(anchor,config,verified.replicaSet,'ready',now);
+  verifyIdentityReadiness({anchor,proposal:stableProposal,receipts:stableReceipts,keys:stableKeys,now});
+  assertProviderRelease(stableApproval,config,stableProposal,stableKeys,key,now);
+  // Exact active institution and independent signer registry must be observed
+  // before this candidate can dispatch. No callback-supplied "verified" flag.
+  await assertProviderRegistry(db,stablePolicy,stableKeys.registry,stableProposal,now);
+  return Object.freeze({collection:db.collection('pilot_rate_limits'),now});
+ };
+ try{
+  // Verify release signature before connecting; afterward verify authenticated
+  // role before any real marker or registry read. No actual external tests.
+  assertProviderRelease(stableApproval,config,stableProposal,stableKeys,key,clock());
+  verified=await connectVerifiedPilot(config,'runtime',connect?{connect}:{});await auth();
+  const gate=Object.freeze({scope:PROVIDER_SCOPE});PROVIDER_GATES.set(gate,{digest,keyDigest:reservationDigest(key),authorize:auth});
+  return Object.freeze({gate,close:async()=>{closed=true;PROVIDER_GATES.delete(gate);key.fill(0);await verified.close();}});
+ }catch{closed=true;key.fill(0);if(verified)await verified.close().catch(()=>{});refuse();}
+}
+function assertPrivateIdentityProviderGate(gate,digest,key){
+ const stored=PROVIDER_GATES.get(gate);if(!stored||stored.digest!==digest||stored.keyDigest!==reservationDigest(key))refuse();return stored.authorize;
+}
+module.exports={...module.exports,openIdentityProviderBoundary,assertPrivateIdentityProviderGate,providerReleaseBytes,reservationDigest,PROVIDER_SCOPE};
+
+function providerRegistryDigest(institution,signer){
+ if(!institution||!signer||institution.active!==true||signer.active!==true||signer.purpose!=='owner'||String(signer.institutionId)!==String(institution._id)||! /^[a-f0-9]{24}$/.test(String(institution._id))||! /^[a-f0-9]{24}$/.test(String(signer._id))||!Number.isSafeInteger(institution.revision)||institution.revision<0||!Number.isSafeInteger(signer.revision)||signer.revision<0||!validHex(signer.fingerprint))refuse();
+ return createHash('sha256').update(JSON.stringify(['grs:private-provider-registry:v8',String(institution._id),institution.revision,String(signer._id),signer.revision,signer.fingerprint])).digest('hex');
+}
+async function assertProviderRegistry(db,policy,key,proposal,now){
+ const {Types:{ObjectId}}=require('mongoose'),institutionId=new ObjectId(policy.institutionId),fingerprint=keyDigest(key),encoded=key.export({type:'spki',format:'der'}).toString('base64url');
+ const institution=await db.collection('pilot_institutions').findOne({_id:institutionId,active:true,disabledAt:null});
+ const signers=db.collection('pilot_school_signers'),q={institutionId,purpose:'owner',active:true,disabledAt:null};
+ const signer=await signers.findOne(q);
+ if(!institution||!signer||await signers.countDocuments(q,{limit:2})!==1||signer.fingerprint!==fingerprint||signer.publicKey!==encoded||![institution.createdAt,institution.updatedAt,signer.createdAt,signer.updatedAt].every(d=>d instanceof Date&&Number.isFinite(d.valueOf())&&d.valueOf()<=now)||providerRegistryDigest(institution,signer)!==proposal.registryDigest)refuse();
+}
+module.exports.providerRegistryDigest=providerRegistryDigest;
