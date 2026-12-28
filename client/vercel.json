@@ -55,8 +55,6 @@
     }
   ],
   "git": {
-    "deploymentEnabled": {
-      "review/grs-authenticated-edge-foundation": false
-    }
+    "deploymentEnabled": false
   }
 }
