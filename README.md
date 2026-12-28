@@ -13,7 +13,13 @@ A full-stack case management system for educational institutions, built as a sel
 - Server-controlled SLA targets, optimistic revision checks and atomic case/event updates support traceability.
 - Every verified role can manage its own account security and system/light/dark appearance. Authenticator enrollment supports a locally generated QR; passkey registration and removal require fresh password and authenticator proof.
 - The canonical preview supports independently verified synthetic owner, staff and student onboarding, role-scoped grievances and account security. Invitation lookup distinguishes the overall invitation expiry from its short-lived mailbox code; a fresh authorized revoke and replacement is available when needed.
-- Notification previews and canonical mailbox capture are synthetic. The separate controlled staging email integration does not establish real canonical mailbox delivery or production readiness.
+- Notification previews and demo mailbox capture are synthetic. A separate private release candidate supports signed, recipient-bound owner/member email verification, role approval and protected casework. It remains disabled in ordinary runtime; the current hosted demo is not that candidate and no real student data may be imported.
+
+## Private institution release candidate
+
+The protected candidate uses a certified database, institution-bound owner/member sessions, independently authorized account and membership verification, staff invitation and enrollment workflows, and an active-role React grievance workspace. A separate signed operator command interface manages school and department registration, signer rotation and access disablement without deletion or public registration. All actual provider delivery remains restricted to separately approved recipients and is not exercised against real mailboxes in CI.
+
+[Private runtime and release controls](docs/PRIVATE_PILOT_RUNTIME_AND_MIGRATION.md) • [Release readiness](docs/SHOWCASE_READINESS.md)
 
 ## Architecture
 
@@ -76,6 +82,7 @@ npm test --prefix server
 npm test --prefix client
 npm run lint --prefix client
 npm run build --prefix client
+npm run build:private-casework --prefix client
 ```
 
 GitHub Actions verifies the locked dependency trees, secret prevention, isolated MongoDB replica-set integration, backup/restore, browser behavior, and the release container. The public static demo is checked separately for protected API and network isolation. Browser acceptance covers all six permitted roles; account security testing uses disposable synthetic identities and a virtual authenticator. Review the exact commit's [CI runs](https://github.com/Vijay07012006/GRS-PROJECT/actions) for recorded results rather than relying on a historical test count. Security scans are point-in-time evidence, not a guarantee.

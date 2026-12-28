@@ -128,3 +128,47 @@ unapproved or revoked relation and foreign institution context. Actual
 institution staff invitation and student eligibility activation routes still
 need their own guarded owner/member workflow. No new deployments or external
 email are enabled by this source change.
+
+### Private membership approval workflow (review candidate)
+The signed, institution-bound member and owner session adapters can optionally
+attach canonical membership routes with a separately reviewed, recipient-bound
+membership delivery capability and dedicated 32-byte proof material. The
+existing account-provisioning delivery cannot be used for membership OTPs.
+The private fixture binds the same database marker and release authority across
+the provider and actor sessions; owner and member use different secure cookies.
+Only the owner can issue, review or revoke, and only the approved member can
+verify and accept their invitation or activate their approved enrollment.
+Student eligibility evidence is independently signed by the active records
+officer, separate from owner and account-provisioning signers. A completed
+account setup alone never grants membership. The candidate reuses canonical
+revision fences, transactions, challenge quotas, and source receipts.
+
+The standard health-only and legacy entrypoints remain unchanged. No hosted
+membership routes, real email, or actual student records are enabled by this
+candidate. The disposable Mongo integration test exercises the two paths through
+HTTP with simulated delivery and a monotonic test clock. Deployment requires
+separate operational approval and verification.
+
+
+### Institution administration and role-bound casework
+
+The separate private registry operator capability verifies the authenticated
+runtime principal and certified database marker. Each signed governance
+command is bound to that marker, has a short expiry and one-time command ID.
+It can register or disable school/department records and manage school
+signers; it does not publish them, delete student records, or mount an HTTP
+operator endpoint. The public/demo and private databases remain separate.
+
+When an independently approved member runtime is explicitly constructed with
+casework enabled, it serves the fixed, locally compiled React workspace at
+`/member-casework` and mounts canonical grievance endpoints. Use
+`npm run build:private-casework --prefix client` before starting this candidate.
+The loader accepts only the exact manifest and its script/style files.
+Pending or revoked members cannot access any cases; the server derives tenant,
+role and membership from the signed session and persisted source proof.
+Case creation, assignment, resolution, feedback and redacted audit retain the
+canonical role and revision checks. No case data is stored in browser storage.
+The normal health-only runtime remains unchanged; this candidate is not a
+production school release until the exact build, HTTPS ingress, authorized
+operator workflow, backup/restore, privacy approvals, and access paths have
+been separately checked.

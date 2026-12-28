@@ -1,7 +1,7 @@
 'use strict';
 // Canonical pilot only: no direct DB connection, HTTP mount, legacy identity,
 // provider, or client-supplied roles. Private auth core owns all capabilities.
-const {id,exact}=require('./policy');
+const {id,exact,normalizeStaffEmail,syntheticKey}=require('./policy');
 const {staffRoles}=require('../institution/membership-policy');
 const {reviewDTO}=require('./pending-student-review-policy');
 const {caseFilter,planTransition,auditFilter,redactedEvent,MAX_CASE_EVENTS,canReadCase}=require('../workflow/policy');
@@ -16,11 +16,12 @@ const categories=['academic','facilities','administration','technology','other']
 const studentMessageKinds=new Set(['request_information','provide_information','approve_resolution','reject','reopen']);
 const visibleEvent=(e,role)=>({...redactedEvent(e),...(typeof e.note==='string'?(role==='Student'?(studentMessageKinds.has(e.kind)?{studentMessage:e.note}:{}):{note:e.note}):{})});
 const norm=r=>({...r,_id:String(r._id),institutionId:String(r.institutionId),studentId:String(r.studentId),assigneeId:r.assigneeId===null?null:String(r.assigneeId),events:r.events?.map(e=>({...e,actorId:String(e.actorId),...(e.assigneeId?{assigneeId:String(e.assigneeId)}:{})}))});
-function createPilotGrievances({collection,registry,ready,time,txn,session,currentAccount,deny,oid,objectId}={}){
+function buildGrievances({collection,registry,ready,time,txn,session,currentAccount,deny,oid,objectId}={},privateScope=null){
  if([collection,ready,time,txn,session,currentAccount,deny,oid,objectId,registry?.school,registry?.department].some(fn=>typeof fn!=='function'))throw Error('Grievance capability unavailable');
  const c=collection,fail=()=>deny('AUTH_UNAVAILABLE'),asId=v=>{if(!id(v))fail();return objectId(v);};
  const bounded=(v,max)=>{if(typeof v!=='string'||!v.trim()||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v))fail();return v.trim();};
  const stamp=now=>new Date(now);
+ const realEmail=v=>typeof v==='string'&&normalizeStaffEmail(v)===v&&!syntheticKey(v);
  const dto=(r,role,now,detail=false)=>({id:String(r._id),title:r.title,category:r.category,state:r.state,priority:r.priority,revision:r.revision,departmentId:String(r.departmentId),dueAt:r.dueAt,slaState:slaState(r,stamp(now)),slaTargetHours:snapshotHours(r)[r.priority],createdAt:r.createdAt,updatedAt:r.updatedAt,
   ...(['Supervisor','Triage'].includes(role)?{assigneeId:r.assigneeId?String(r.assigneeId):null}:{}),
   ...(detail?{description:r.description,events:r.events.map(e=>visibleEvent(e,role)),...(['Student','Supervisor'].includes(role)?{feedback:r.feedback}:{} )}:{})});
@@ -35,6 +36,25 @@ function createPilotGrievances({collection,registry,ready,time,txn,session,curre
   if(!rel||!dateOK(rel.verifiedAt,now)||!integer(rel.revision))fail();
   const source=staff?await c('invites').findOne({_id:rel.sourceInvitationId,institutionId:org,state:'accepted',targetIdentityId:a._id},{session:s}):await c('pending').findOne({_id:rel.sourcePendingId,institutionId:org,state:'enrollment_activated',departmentId:rel.departmentId,identityId:a._id},{session:s});
   if(!source)fail();
+  if(privateScope){
+   // Recheck the independent issuer/reviewer authority and fence it in the
+   // same transaction, including for an assignment target. An old receipt
+   // alone never authorizes case contents after school authority is revoked.
+   const record=staff?source:source.review,issuer=staff?source.issuerIdentityId:source.review?.reviewerId,grantId=staff?rel.issuerGrantId:rel.reviewAuthorityGrantId,authorityId=staff?rel.issuerMembershipId:rel.reviewerMembershipId;
+   const grantRevision=staff?rel.issuerGrantRevision:record?.authorityGrantRevision,authorityRevision=staff?rel.issuerMembershipRevision:record?.reviewerMembershipRevision;
+   if(!record||!issuer||!grantId||!authorityId||!integer(grantRevision)||!integer(authorityRevision)||same(issuer,a._id)||!realEmail(a.canonicalEmail)||(staff?source.targetEmail:source.email)!==a.canonicalEmail)fail();
+   const issuerAccount=await c('accounts').findOneAndUpdate({_id:issuer,disabled:false,fence:{$lt:Number.MAX_SAFE_INTEGER}},{$inc:{fence:1},$set:{updatedAt:stamp(now)}},{session:s,returnDocument:'after'});
+   if(!currentAccount(issuerAccount,now)||!await c('credentials').findOne({identityId:issuer,active:true},{session:s,projection:{_id:1}}))fail();
+   for(const [name,ref,revision] of [['owner_grants',grantId,grantRevision],['owner_authorities',authorityId,authorityRevision]]){
+    const current=await c(name).findOneAndUpdate({_id:ref,institutionId:org,identityId:issuer,active:true,revision,fence:{$lt:Number.MAX_SAFE_INTEGER},...(name==='owner_authorities'?{role:'InstitutionAdmin'}:{})},{$inc:{fence:1},$set:{updatedAt:stamp(now)}},{session:s,returnDocument:'after'});
+    if(!current||!dateOK(current.verifiedAt,now))fail();
+   }
+   if(staff){if(source.verifiedEmailRevision!==a.emailRevision||source.emailProofPurpose!=='staff-invite-email-verification'||!dateOK(source.emailProofConsumedAt,now))fail();}
+   else{if(source.emailRevision!==a.emailRevision||record.decision!=='approve'||!record.eligibilitySignerId||!integer(record.eligibilitySignerRevision))fail();
+    const proofSigner=await registry.signer(s,org,'eligibility',now,true,{signerId:record.eligibilitySignerId,signerRevision:record.eligibilitySignerRevision});
+    if(await c('school_signers').findOne({institutionId:org,active:true,purpose:{$in:['owner','provisioning']},fingerprint:proofSigner.row.fingerprint},{session:s,projection:{_id:1}}))fail();
+   }
+  }
   const actor={institutionId:String(org),id:String(a._id),verified:true};
   if(staff){
    const r=source.acceptanceReceipt;
@@ -42,12 +62,12 @@ function createPilotGrievances({collection,registry,ready,time,txn,session,curre
    return {...actor,role:rel.role};
   }
   const r=source.activationReceipt;
-  if(!r||!same(r.enrollmentId,rel._id)||!same(r.identityId,a._id)||r.approvedRevision!==rel.approvedRevision||source.revision!==r.approvedRevision+1||r.activatedAt?.valueOf()!==rel.verifiedAt.valueOf()||reviewDTO(source,now,true)?.state!=='enrollment_activated'||!same(source.review.reviewerId,rel.reviewerId)||!same(source.review.authorityGrantId,rel.reviewAuthorityGrantId)||!same(source.review.reviewerMembershipId,rel.reviewerMembershipId))fail();
+  if(!r||!same(r.enrollmentId,rel._id)||!same(r.identityId,a._id)||r.approvedRevision!==rel.approvedRevision||source.revision!==r.approvedRevision+1||r.activatedAt?.valueOf()!==rel.verifiedAt.valueOf()||reviewDTO(source,now,true,privateScope?realEmail:undefined)?.state!=='enrollment_activated'||!same(source.review.reviewerId,rel.reviewerId)||!same(source.review.authorityGrantId,rel.reviewAuthorityGrantId)||!same(source.review.reviewerMembershipId,rel.reviewerMembershipId))fail();
   await registry.department(s,org,rel.departmentId,now,true);
   return {...actor,role:'Student',enrollmentId:rel._id,departmentId:rel.departmentId};
  }
  async function scoped(bearer,csrf,scope,run){
-  if(!token(bearer)||!token(csrf)||!exact(scope,['institutionId','kind'])||!id(scope.institutionId)||!['student','staff'].includes(scope.kind))fail();
+  if(!token(bearer)||!token(csrf)||!exact(scope,['institutionId','kind'])||!id(scope.institutionId)||!['student','staff'].includes(scope.kind)||privateScope&&(scope.kind!==privateScope.kind||scope.institutionId!==privateScope.institutionId))fail();
   await ready();
   return txn(async s=>{
    const now=time(),{a,row}=await session(s,bearer,csrf,now),org=asId(scope.institutionId);
@@ -125,4 +145,9 @@ function createPilotGrievances({collection,registry,ready,time,txn,session,curre
  }
  return Object.freeze({submit,read,list,transition,audit});
 }
-module.exports={createPilotGrievances};
+const createPilotGrievances=options=>buildGrievances(options);
+async function createPrivateGrievances({sessionCore}={}){
+ const {scope,capabilities}=await require('./private-owner-session').privateCaseworkCapabilities(sessionCore);
+ return buildGrievances(capabilities,scope);
+}
+module.exports={createPilotGrievances,createPrivateGrievances};

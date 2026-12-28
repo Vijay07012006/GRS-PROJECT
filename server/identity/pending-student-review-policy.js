@@ -15,21 +15,21 @@ const validDecisionMetadata=b=>exact(b,['departmentId','expectedRevision','decis
 const validDecision=b=>exact(b,['departmentId','expectedRevision','decision','reason','eligibilityConfirmed','currentPassword','authenticatorCode'])&&
  id(b.departmentId)&&revision(b.expectedRevision)&&validPassword(b.currentPassword)&&typeof b.authenticatorCode==='string'&&/^\d{6}$/.test(b.authenticatorCode)&&
  decisionReason(b.decision,b.reason)&&b.eligibilityConfirmed===(b.decision==='approve');
-function proofReceipt(row){
+function proofReceipt(row,emailCheck=syntheticKey){
  const c=row?.challenge,t=row?.emailVerifiedAt;
- return row&&id(String(row._id))&&id(String(row.institutionId))&&id(String(row.departmentId))&&safeDate(t)&&syntheticKey(row.email)&&c&&typeof c.challengeId==='string'&&/^[a-f0-9]{48}$/.test(c.challengeId)&&
+ return row&&id(String(row._id))&&id(String(row.institutionId))&&id(String(row.departmentId))&&safeDate(t)&&emailCheck(row.email)&&c&&typeof c.challengeId==='string'&&/^[a-f0-9]{48}$/.test(c.challengeId)&&
   validMs(c.issuedAt)&&validMs(c.expiresAt)&&c.expiresAt-c.issuedAt===TTL_MS&&validMs(c.consumedAt)&&c.consumedAt===t.valueOf()&&c.consumedAt>=c.issuedAt&&c.consumedAt<c.expiresAt&&
   Number.isSafeInteger(c.attempts)&&c.attempts>=1&&c.attempts<=MAX_ATTEMPTS&&c.digest===undefined&&validMs(t.valueOf()+REVIEW_WINDOW_MS);
 }
-const reviewable=(row,now)=>proofReceipt(row)&&row.state==='email_verified'&&!row.review&&!row.activationReceipt&&revision(row.revision)&&validMs(now)&&
+const reviewable=(row,now,emailCheck=syntheticKey)=>proofReceipt(row,emailCheck)&&row.state==='email_verified'&&!row.review&&!row.activationReceipt&&revision(row.revision)&&validMs(now)&&
  row.emailVerifiedAt.valueOf()<=now&&now<row.emailVerifiedAt.valueOf()+REVIEW_WINDOW_MS;
 function sameDecisionSnapshot(a,b){
  return Boolean(a&&b&&String(a._id)===String(b._id)&&String(a.institutionId)===String(b.institutionId)&&String(a.departmentId)===String(b.departmentId)&&
   a.email===b.email&&a.state===b.state&&a.revision===b.revision&&a.emailVerifiedAt?.valueOf()===b.emailVerifiedAt?.valueOf()&&
   ['challengeId','issuedAt','expiresAt','attempts','consumedAt','digest'].every(k=>a.challenge?.[k]===b.challenge?.[k]));
 }
-function reviewDTO(row,now,departmentActive){
- if(!proofReceipt(row)||!Number.isSafeInteger(row.revision)||row.revision<1||!['email_verified','review_approved','review_denied','enrollment_activated'].includes(row.state))return null;
+function reviewDTO(row,now,departmentActive,emailCheck=syntheticKey){
+ if(!proofReceipt(row,emailCheck)||!Number.isSafeInteger(row.revision)||row.revision<1||!['email_verified','review_approved','review_denied','enrollment_activated'].includes(row.state))return null;
  const activated=row.state==='enrollment_activated',closed=['review_approved','review_denied','enrollment_activated'].includes(row.state),r=row.review,a=row.activationReceipt;
  if(closed&&(!r||!id(String(r.reviewerId))||!id(String(r.authorityGrantId))||r.actorRole!=='InstitutionAdmin'||!decisionReason(r.decision,r.reason)||
   row.state!==(r.decision==='approve'?(activated?'enrollment_activated':'review_approved'):'review_denied')||!revision(r.reviewedRevision)||r.reviewedRevision+(activated?2:1)!==row.revision||
@@ -41,6 +41,6 @@ function reviewDTO(row,now,departmentActive){
  if(!activated&&a)return null;
  return {pendingId:String(row._id),institutionId:String(row.institutionId),departmentId:String(row.departmentId),revision:row.revision,
   state:row.state,emailVerifiedAt:row.emailVerifiedAt,reviewDeadline:new Date(row.emailVerifiedAt.valueOf()+REVIEW_WINDOW_MS),
-  reviewable:departmentActive===true&&reviewable(row,now),...(closed&&row.review?{decision:row.review.decision,reason:row.review.reason,decidedAt:row.review.decidedAt}:{}),...(activated?{activatedAt:a.activatedAt}:{})};
+  reviewable:departmentActive===true&&reviewable(row,now,emailCheck),...(closed&&row.review?{decision:row.review.decision,reason:row.review.reason,decidedAt:row.review.decidedAt}:{}),...(activated?{activatedAt:a.activatedAt}:{})};
 }
 module.exports={REVIEW_WINDOW_MS,ACTIVATION_WINDOW_MS,reviewReasons,validActor,validDecision,validDecisionMetadata,reviewable,proofReceipt,sameDecisionSnapshot,reviewDTO};
