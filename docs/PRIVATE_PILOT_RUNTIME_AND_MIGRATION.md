@@ -53,3 +53,38 @@ No secrets or real recipients are needed now. Future approved private process mu
 `createCanonicalBrevoDelivery` requires the opaque boundary capability and exact signed policy, with injected transport; there is no default network transport. `send` requires exact institution, recipient, purpose, 6-digit OTP, stable 48-hex challenge ID and a bounded server-clock expiry. It checks authorization before reserving and again before transport. Durable Mongo unique request claim is persisted before a daily quota increment; duplicate, failed quota, timeout, ambiguity or crash consumes the attempt (never automatic retry). Requests use no raw OTP, email or API key in reservation records. The key must remain stable across restart and overlapping releases; changing it can invalidate old duplicate/quota binding and therefore requires planned expiry/rotation. The adapter returns only bounded status: `provider_accepted` for live HTTP 201, `sandbox_validated` for sandbox HTTP 201, neither is mailbox possession or identity authorization. Redirects rejected, no provider response body consumed, no retry, 10s maximum timeout. Tests use generated fictional addresses, fake transport and disposable Mongo only; no real send, actual Atlas principal/provider check, or real recipient consent asserted.
 
 **Remaining production work, not manual setup yet:** mount the v8 canonical core through a dedicated real-runtime implementation that does not reuse the disposable `.invalid` guard; require observed registry and governed institution/department/signer state on every operation; The existing canonical mailbox engine now has a separate real challenge constructor `createPrivateOwnerMailboxChallenge`: it accepts only the branded live adapter, derives the exact database and tenant/recipient from the signed provider capability, checks the pre-existing prepared ceremony and handle/CSRF, persists a policy-bound HMAC, accepts `provider_accepted` only for delivery, and verifies the user's code with limited attempts and atomic state transitions. Sandbox and synthetic transports cannot use it. It exposes only start/verify/dispose, not receipt signing, account activation, or routes. A separate `createPrivateOwnerActivation` service composes that challenge with an explicit `private-owner-activation-v8` release signature bound to the reviewed proposal, provider policy and three key digests. Provider-only release cannot create accounts. It prepares a tenant-bound ceremony; requires verified mailbox possession, fresh TOTP and a school signer’s ceremony-specific approval; fences current registry rows; and atomically consumes the proof/ceremony while creating the scoped owner account, credential, grant, authority and redacted audit. This code path is still unmounted and requires independent institutional/privacy/security approval and a reviewed release before any real data or credentials are used. A separate `private-owner-session-v8` release scope binds the reviewed proposal, exact school and owner identity, isolated session/MFA/rate keys and expiry. `openPrivateOwnerSessionRuntime` exposes only owner login, session/context, logout and revoke-all APIs after verified real DB principal, signed marker, approved registry and trusted HTTPS ingress. It uses distinct secure host-only cookies, same-origin/CSRF enforcement, durable replay/rate limits and registry/owner fences. No current executable mounts it; a dedicated reviewed real UI/launch path, recovery, staff/student live delivery and broader route authorization remain pending. Existing disposable owner issuer must continue refusing this production adapter. Staff invitation, student verification and nonowner account delivery require separately approved consented recipient policies, stable persisted challenge ID at each call, scoped school authority and purpose-specific templates; canonical membership delivery now includes the exact persisted challenge ID and institution ID, including verification in the private synthetic capture, but the live provider still permits only the reviewed owner purpose. Staff/student transport and real account activation remain disabled. No arbitrary email, signup or provider activation via inherited health-only cert. Provision actual private DB roles and registry only after operational review, independent school authority, consent, backup/restore, hosting ingress and exact runtime tests. Do not paste any new secrets or provision real student/staff accounts now.
+
+### Private owner browser candidate
+
+Two separate, unmounted factories now implement the real owner browser flow.
+The existing health-only executable, synthetic preview and public demo still
+do not load these factories.
+
+- `openPrivateOwnerActivationRuntime` uses the exact signed provider boundary
+  **and** independent activation release. It serves the fixed `/owner` setup
+  interface and same-origin prepare, mailbox start/verify and completion APIs.
+  The approved mailbox receives the code only when the signed live policy is
+  enabled. The setup handle is HTTP-only; the separate CSRF cookie must match
+  the request header. After creation, both ceremony cookies are cleared.
+- `openPrivateOwnerSessionRuntime` requires the separately signed release bound
+  to the newly created owner ID. It serves `/owner-sign-in`, login, session
+  context, logout and revoke-all. The session cookie is HTTP-only and uses a
+  separate CSRF cookie. It exposes no grievance, staff, student or public
+  registration routes. A completed setup is not permission to start this
+  separate runtime automatically.
+- Both factories allow only fixed, no-store, same-origin browser assets at the
+  exact HTTPS trusted ingress. API requests still require the pilot header,
+  same-origin mutation and the appropriate CSRF proof; cross-site navigation
+  is denied. Browser forms use no local storage, third-party scripts or dynamic
+  HTML. The QR generator is bundled locally for the owner setup.
+- All live-provider traffic, deployment, keys, real institution setup and
+  access review remain separately authorized. Integration CI uses the owned
+  disposable Mongo replica and mocked provider, including exact route denial,
+  cookie handling, real transaction race and session revocation. Browser asset
+  contract tests are not evidence of a hosted or real-mail release.
+
+Before a real institution can operate GRS, finish staff/student identity
+onboarding and membership-bound application routes, independent school
+approval, recovery, privacy/retention, production backup/restore and release
+verification. Keep the existing synthetic preview and original fallback until
+the approved final runtime has passed deployment checks.
