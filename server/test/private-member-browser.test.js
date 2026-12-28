@@ -20,3 +20,17 @@ test('exact delivery recipient, purpose and tenant signatures are distinct; no f
 test('browser only accepts signed approval and uses same-origin secure requests without browser storage',()=>{
  new vm.Script(JS);assert.match(HTML,/not a role or student enrollment/);assert.match(HTML,/No public self-registration/);assert.match(JS,/credentials:'same-origin'/);assert.match(JS,/X-GRS-Member-CSRF/);assert.match(JS,/cache:'no-store'/);assert.match(JS,/redirect:'error'/);assert(!/innerHTML|localStorage|sessionStorage|document\.write/.test(JS));assert.match(css,/max-width/);
 });
+test('member sign-in release is domain separated and requires school proof bound to exact account',()=>{
+ const {memberSessionBytes,memberSessionSchoolBytes,ownerSessionBytes,MEMBER_SESSION_SCOPE}=require('../identity/private-pilot-runtime'),{createHash}=require('node:crypto');
+ const grant={scope:MEMBER_SESSION_SCOPE,proposalDigest:hex(),institutionId:id(),identityId:id(),purpose:'student-account',sessionKeyDigest:hex(),mfaKeyDigest:hex(),rateKeyDigest:hex(),issuedAt:now,expiresAt:now+300000};
+ const releaseDigest=createHash('sha256').update(memberSessionBytes(grant)).digest('hex');
+ assert.throws(()=>ownerSessionBytes(grant));assert.throws(()=>memberSessionBytes({...grant,purpose:'InstitutionAdmin'}));
+ const school={scope:'private-member-session-school-v8',releaseDigest,institutionId:grant.institutionId,identityId:grant.identityId,purpose:grant.purpose,issuedAt:now,expiresAt:now+300000};
+ const bytes=memberSessionSchoolBytes(school);assert.notDeepEqual(bytes,memberSessionSchoolBytes({...school,identityId:id()}));assert.throws(()=>memberSessionSchoolBytes({...school,role:'InstitutionAdmin'}));
+});
+test('member session UI uses distinct URLs and cookies and cannot present owner authority',()=>{
+ const {memberSessionHtml,memberSessionJs}=require('../identity/private-owner-browser');new vm.Script(memberSessionJs);
+ assert.match(memberSessionHtml,/Private member workspace/);assert.match(memberSessionJs,/Pending institution approval/);
+ assert.match(memberSessionJs,/__Host-grs_real_member_session_csrf/);assert.match(memberSessionJs,/\/api\/pilot\/member-session\//);
+ assert(!memberSessionJs.includes("role!=='InstitutionAdmin'"));assert(!/innerHTML|localStorage|sessionStorage/.test(memberSessionJs));
+});

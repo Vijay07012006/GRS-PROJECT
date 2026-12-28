@@ -42,4 +42,18 @@ window.addEventListener('pagehide',()=>{rev++;controller?.abort();clear();by('wo
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 void run(context,()=>showLogin('Sign in to your private institution account.'));
 })();`;
-module.exports={activationHtml,activationJs,sessionHtml,sessionJs,css:setupCss};
+let memberSessionHtml=sessionHtml;
+for(const [x,y] of [
+ ['GRS | Institution workspace','GRS | Member workspace'],['href="/owner.css"','href="/member-session.css"'],['src="/owner-session.js"','src="/member-session.js"'],
+ ['GRS · Institution administration','GRS · Institution membership'],['Private institution workspace','Private member workspace'],
+ ['Your authenticator code protects access to this workspace.','Your authenticator code protects your account. Institution membership must be independently approved.'],
+ ['Institution account','Member account'],['Protected identity workspace · No public registration','Protected member identity · Membership required for application access']
+])memberSessionHtml=replace(memberSessionHtml,x,y);
+let memberSessionJs=sessionJs;
+for(const [x,y] of [
+ ["__Host-grs_real_owner_csrf=","__Host-grs_real_member_session_csrf="],["'/api/pilot/'+path","'/api/pilot/member-session/'+path"],
+ ["if(data.role!=='InstitutionAdmin'||","if(!['staff-account','student-account'].includes(data.purpose)||!['active','pending'].includes(data.access)||data.access==='pending'&&data.role!==null||data.access==='active'&&(data.purpose==='staff-account'?!['Triage','Resolver','Supervisor','Auditor'].includes(data.role):data.role!=='Student')||"],
+ ["by('role').textContent='Institution administrator'","by('role').textContent=data.access==='pending'?'Pending institution approval':data.role"],
+ ["say('Signed in. Your institution context is verified.')","say(data.access==='pending'?'Signed in. Waiting for institution membership approval.':'Signed in. Your institution membership is verified.')"]
+])memberSessionJs=replace(memberSessionJs,x,y);
+module.exports={activationHtml,activationJs,sessionHtml,sessionJs,memberSessionHtml,memberSessionJs,css:setupCss};

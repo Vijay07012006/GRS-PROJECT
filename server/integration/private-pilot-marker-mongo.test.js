@@ -146,13 +146,36 @@ test('private owner activation uses real disposable Mongo transactions and stric
     assert.equal((await request(activationServer,'/api/pilot/member/verify',{code:memberCode},{cookie:memberCookie})).status,403);
     const wrong=await request(activationServer,'/api/pilot/member/verify',{code:memberCode==='000000'?'111111':'000000'},memberHeaders);assert.equal(wrong.body.attemptsRemaining,4);
     const verified=await request(activationServer,'/api/pilot/member/verify',{code:memberCode},memberHeaders);assert.equal(verified.body.state,'verified');
-    let acc=0,bits=0,decoded=[];for(const ch of verified.body.setupKey){acc=(acc<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);bits+=5;if(bits>=8){bits-=8;decoded.push((acc>>>bits)&255);}}const seed=Buffer.from(decoded),authenticatorCode=totp(seed,Math.floor(memberNow/30000));seed.fill(0);
+    let acc=0,bits=0,decoded=[];for(const ch of verified.body.setupKey){acc=(acc<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);bits+=5;if(bits>=8){bits-=8;decoded.push((acc>>>bits)&255);}}const seed=Buffer.from(decoded),authenticatorCode=totp(seed,Math.floor(memberNow/30000)),loginCode=totp(seed,Math.floor(memberNow/30000)+1),revokeCode=totp(seed,Math.floor(memberNow/30000)+2);seed.fill(0);
     const body={password:randomBytes(24).toString('base64url'),authenticatorCode},race=await Promise.all([request(activationServer,'/api/pilot/member/complete',body,memberHeaders),request(activationServer,'/api/pilot/member/complete',body,memberHeaders)]);
     assert.equal(race.filter(r=>r.status===200).length,1);assert.deepEqual(race.find(r=>r.status===200).body,{status:'created'});
     const account=await f.db.collection('pilot_accounts').findOne({canonicalEmail:memberPolicy.recipient});assert(account);assert.equal(await f.db.collection('pilot_credentials').countDocuments({identityId:account._id}),1);
     for(const name of ['owner_grants','owner_authorities','memberships','enrollments'])assert.equal(await f.db.collection('pilot_'+name).countDocuments({identityId:account._id}),0);
     const row=await f.db.collection('pilot_account_provisioning').findOne({approvalId:memberProof.approvalId});assert.equal(row.state,'completed');assert(!Object.hasOwn(row,'seedCipher')&&!Object.hasOwn(row,'otpDigest'));
     assert.equal((await request(activationServer,'/api/pilot/member/begin',{approval:schoolProof(memberProof)})).status,403);assert.equal(dispatches,1);
+    await new Promise(resolve=>activationServer.close(resolve));activationServer=null;
+    const {memberSessionBytes,memberSessionSchoolBytes,MEMBER_SESSION_SCOPE}=require('../identity/private-pilot-runtime'),{openPrivateMemberSessionRuntime}=require('../identity/private-owner-session-http');
+    const sessionMaterials={session:randomBytes(32),mfa:mfaKey,rate:randomBytes(32)};let memberSessionNow=memberNow+30000;
+    const memberSessionGrant={scope:MEMBER_SESSION_SCOPE,proposalDigest:proposalDigest(memberProposal),institutionId:policy.institutionId,identityId:String(account._id),purpose,sessionKeyDigest:ownerSessionKeyDigest(sessionMaterials.session),mfaKeyDigest:ownerSessionKeyDigest(sessionMaterials.mfa),rateKeyDigest:ownerSessionKeyDigest(sessionMaterials.rate),issuedAt:memberSessionNow,expiresAt:now+600000};
+    const schoolSessionGrant={scope:'private-member-session-school-v8',releaseDigest:createHash('sha256').update(memberSessionBytes(memberSessionGrant)).digest('hex'),institutionId:policy.institutionId,identityId:String(account._id),purpose,issuedAt:memberSessionNow,expiresAt:now+600000};
+    const sessionOptions={proposal:memberProposal,receipts:memberReceipts,keys:recordsKeys,approval:{payload:memberSessionGrant,signature:sign(null,memberSessionBytes(memberSessionGrant),releaseKey.privateKey).toString('base64url')},memberApproval:{payload:schoolSessionGrant,signature:sign(null,memberSessionSchoolBytes(schoolSessionGrant),records.privateKey).toString('base64url')},materials:sessionMaterials,connect:async()=>connection,clock:()=>memberSessionNow};
+    const sessionEnv={...env,GRS_CANONICAL_PILOT_MODE:'private-member-session-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_MEMBER_SESSION_CANDIDATE_V8'};
+    await assert.rejects(openPrivateMemberSessionRuntime(sessionEnv,{...sessionOptions,memberApproval:undefined}),/refused/);
+    const memberRuntime=await openPrivateMemberSessionRuntime(sessionEnv,sessionOptions);
+    try{
+     activationServer=serve(memberRuntime.app);await listen(activationServer);
+     const loginPage=await request(activationServer,'/member-sign-in',undefined,asset);assert.equal(loginPage.status,200);assert.match(loginPage.body,/Institution membership must be independently approved/);
+     const login={email:memberPolicy.recipient,password:body.password,authenticatorCode:loginCode};
+     const signIn=await request(activationServer,'/api/pilot/member-session/login',login);assert.equal(signIn.status,200);const cookies=signIn.cookies.map(v=>v.split(';')[0]).join('; '),csrf=signIn.cookies[1].split(';')[0].split('=')[1];
+     assert(signIn.cookies[0].includes('HttpOnly')&&signIn.cookies.every(v=>v.includes('Secure')&&v.includes('SameSite=Strict')));
+     const state=await request(activationServer,'/api/pilot/member-session/session',undefined,{cookie:cookies});assert.equal(state.status,200);assert.equal(state.body.identityId,String(account._id));assert.equal(state.body.purpose,purpose);assert.equal(state.body.access,'pending');assert.equal(state.body.role,null);
+     assert.equal((await request(activationServer,'/api/pilot/member-session/context/'+String(new ObjectId()),undefined,{cookie:cookies})).status,403);
+     assert.equal((await request(activationServer,'/api/pilot/session',undefined,{cookie:cookies})).status,404);
+     assert.equal((await request(activationServer,'/api/pilot/member-session/logout',{},{cookie:cookies})).status,403);
+     memberSessionNow+=30000;
+     assert.equal((await request(activationServer,'/api/pilot/member-session/revoke-all',{currentPassword:body.password,authenticatorCode:revokeCode},{cookie:cookies,'x-grs-csrf':csrf})).status,200);
+     assert.equal((await request(activationServer,'/api/pilot/member-session/session',undefined,{cookie:cookies})).status,403);
+    }finally{if(activationServer)await new Promise(resolve=>activationServer.close(resolve));activationServer=null;await memberRuntime.close();}
    }finally{if(activationServer)await new Promise(resolve=>activationServer.close(resolve));activationServer=null;memberApp?.dispose();await memberBoundary.close();}
   }
 
