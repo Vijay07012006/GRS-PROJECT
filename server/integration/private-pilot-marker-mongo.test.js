@@ -115,5 +115,46 @@ test('private owner activation uses real disposable Mongo transactions and stric
    assert.equal((await call('/api/pilot/owner/prepare',{})).status,404);
   }finally{await new Promise(resolve=>server.close(resolve));await runtime.close();}
 
+  // The exact member provider policy and independent school provisioning
+  // signature create a verified account only, never a staff/student grant.
+  const {accountProvisioningBytes,ACCOUNT_PROVISIONING_SCOPE}=require('../identity/private-pilot-runtime'),{privateProvisioningPayload,createPrivateAccountProvisioning}=require('../identity/production-account-provisioning'),{createPrivateMemberHttp}=require('../identity/private-member-http');
+  const records=generateKeyPairSync('ed25519'),recordsKeys={...keys,registry:records.publicKey},recordsSigner={_id:new ObjectId(),institutionId:institution._id,purpose:'provisioning',...common,publicKey:records.publicKey.export({type:'spki',format:'der'}).toString('base64url'),fingerprint:fp(records.publicKey)};
+  await f.db.collection('pilot_school_signers').insertOne(recordsSigner);
+  for(const purpose of ['staff-account','student-account']){
+   const memberNow=now+120000,memberPolicy={...policy,purpose,recipient:purpose+'@'+domain,consentDigest:hex()},memberReservation=randomBytes(32),memberProposal={...proposal,registryDigest:providerRegistryDigest(institution,recordsSigner,'provisioning'),providerDigest:providerPolicyDigest(memberPolicy),privacyDigest:hex()};
+   const memberReceipts=Object.fromEntries(Object.entries(PURPOSES).map(([k,v])=>{const payload={purpose:v.purpose,claim:v.claim,proposalDigest:proposalDigest(memberProposal),recordDigest:memberProposal[v.digest],issuedAt:now,expiresAt:now+600000};return [k,{payload,signature:sign(null,evidenceBytes(payload),k==='registry'?records.privateKey:pair[k].privateKey).toString('base64url')}];}));
+   const memberRelease={...providerRelease,proposalDigest:proposalDigest(memberProposal),registryKeyDigest:fp(records.publicKey),reservationKeyDigest:reservationDigest(memberReservation)};
+   const memberBoundary=await openIdentityProviderBoundary({...env,GRS_CANONICAL_PILOT_MODE:'private-provider-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_PROVIDER_CANDIDATE_V8'},{proposal:memberProposal,receipts:memberReceipts,keys:recordsKeys,approval:{payload:memberRelease,signature:sign(null,providerReleaseBytes(memberRelease),releaseKey.privateKey).toString('base64url')},policy:memberPolicy,reservationKey:memberReservation,connect:async()=>connection,clock:()=>memberNow});
+   let memberApp;
+   try{
+    const provisioningKey=randomBytes(32),mfaKey=materials.mfaKey,memberGrant={scope:ACCOUNT_PROVISIONING_SCOPE,proposalDigest:proposalDigest(memberProposal),providerDigest:providerPolicyDigest(memberPolicy),provisioningKeyDigest:ownerActivationKeyDigest(provisioningKey),mfaKeyDigest:ownerActivationKeyDigest(mfaKey),issuedAt:memberNow,expiresAt:now+600000};
+    let memberCode,dispatches=0;
+    const memberDelivery=createCanonicalBrevoDelivery({gate:memberBoundary.gate,policy:memberPolicy,reservationKey:memberReservation,apiKey:hex(),fetchImpl:async(_url,req)=>{const msg=JSON.parse(req.body);assert.equal(msg.to[0].email,memberPolicy.recipient);memberCode=msg.textContent.match(/\b[0-9]{6}\b/)[0];dispatches++;return {status:201};}});
+    const options={delivery:memberDelivery,provisioningKey,mfaKey,approval:{payload:memberGrant,signature:sign(null,accountProvisioningBytes(memberGrant),releaseKey.privateKey).toString('base64url')}};
+    await assert.rejects(createPrivateAccountProvisioning({...options,delivery}),/unavailable/);
+    await assert.rejects(createPrivateAccountProvisioning({...options,mfaKey:randomBytes(32)}),/refused/);
+    memberApp=await createPrivateMemberHttp(options);activationServer=serve(memberApp.app);await listen(activationServer);
+    const memberPage=await request(activationServer,'/member/setup',undefined,asset);assert.equal(memberPage.status,200);assert.match(memberPage.body,/not a role or student enrollment/);assert.equal((await request(activationServer,'/owner',undefined,asset)).status,403);
+    const memberProof={purpose,institutionId:policy.institutionId,email:memberPolicy.recipient,approvalId:randomBytes(32).toString('base64url'),issuedAt:memberNow,expiresAt:memberNow+300000};
+    const schoolProof=p=>({payload:p,signature:sign(null,privateProvisioningPayload(p),records.privateKey).toString('base64url')});
+    for(const invalid of [{...memberProof,email:'foreign@'+domain},{...memberProof,institutionId:String(new ObjectId())},{...memberProof,purpose:purpose==='staff-account'?'student-account':'staff-account'}]){
+     assert.equal((await request(activationServer,'/api/pilot/member/begin',{approval:schoolProof(invalid)})).status,403);
+    }
+    assert.equal(dispatches,0);
+    const start=await request(activationServer,'/api/pilot/member/begin',{approval:schoolProof(memberProof)});assert.equal(start.status,200);assert.equal(start.body.state,'awaiting_code');assert(!Object.hasOwn(start.body,'handle')&&!Object.hasOwn(start.body,'csrf'));assert.equal(dispatches,1);
+    const memberCookie=start.cookies.map(v=>v.split(';')[0]).join('; '),memberCsrf=start.cookies[1].split(';')[0].split('=')[1],memberHeaders={cookie:memberCookie,'x-grs-member-csrf':memberCsrf};
+    assert.equal((await request(activationServer,'/api/pilot/member/verify',{code:memberCode},{cookie:memberCookie})).status,403);
+    const wrong=await request(activationServer,'/api/pilot/member/verify',{code:memberCode==='000000'?'111111':'000000'},memberHeaders);assert.equal(wrong.body.attemptsRemaining,4);
+    const verified=await request(activationServer,'/api/pilot/member/verify',{code:memberCode},memberHeaders);assert.equal(verified.body.state,'verified');
+    let acc=0,bits=0,decoded=[];for(const ch of verified.body.setupKey){acc=(acc<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);bits+=5;if(bits>=8){bits-=8;decoded.push((acc>>>bits)&255);}}const seed=Buffer.from(decoded),authenticatorCode=totp(seed,Math.floor(memberNow/30000));seed.fill(0);
+    const body={password:randomBytes(24).toString('base64url'),authenticatorCode},race=await Promise.all([request(activationServer,'/api/pilot/member/complete',body,memberHeaders),request(activationServer,'/api/pilot/member/complete',body,memberHeaders)]);
+    assert.equal(race.filter(r=>r.status===200).length,1);assert.deepEqual(race.find(r=>r.status===200).body,{status:'created'});
+    const account=await f.db.collection('pilot_accounts').findOne({canonicalEmail:memberPolicy.recipient});assert(account);assert.equal(await f.db.collection('pilot_credentials').countDocuments({identityId:account._id}),1);
+    for(const name of ['owner_grants','owner_authorities','memberships','enrollments'])assert.equal(await f.db.collection('pilot_'+name).countDocuments({identityId:account._id}),0);
+    const row=await f.db.collection('pilot_account_provisioning').findOne({approvalId:memberProof.approvalId});assert.equal(row.state,'completed');assert(!Object.hasOwn(row,'seedCipher')&&!Object.hasOwn(row,'otpDigest'));
+    assert.equal((await request(activationServer,'/api/pilot/member/begin',{approval:schoolProof(memberProof)})).status,403);assert.equal(dispatches,1);
+   }finally{if(activationServer)await new Promise(resolve=>activationServer.close(resolve));activationServer=null;memberApp?.dispose();await memberBoundary.close();}
+  }
+
  }finally{if(activationServer)await new Promise(resolve=>activationServer.close(resolve));activation?.dispose();await boundary?.close();await closeDisposable(f,{drop:true});}
 });
