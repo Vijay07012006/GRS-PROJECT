@@ -120,8 +120,12 @@ test('private owner activation uses real disposable Mongo transactions and stric
   const {accountProvisioningBytes,ACCOUNT_PROVISIONING_SCOPE}=require('../identity/private-pilot-runtime'),{privateProvisioningPayload,createPrivateAccountProvisioning}=require('../identity/production-account-provisioning'),{createPrivateMemberHttp}=require('../identity/private-member-http');
   const records=generateKeyPairSync('ed25519'),recordsKeys={...keys,registry:records.publicKey},recordsSigner={_id:new ObjectId(),institutionId:institution._id,purpose:'provisioning',...common,publicKey:records.publicKey.export({type:'spki',format:'der'}).toString('base64url'),fingerprint:fp(records.publicKey)};
   await f.db.collection('pilot_school_signers').insertOne(recordsSigner);
+  // Keep the shared institution's fake clock monotonic across both accounts.
+  // The first member session fences the registry at memberNow + 60s.
+  // A later independent provider must not see timestamps from its own future.
+  let nextMemberNow=sessionNow+30000;
   for(const purpose of ['staff-account','student-account']){
-   const memberNow=now+120000,memberPolicy={...policy,purpose,recipient:purpose+'@'+domain,consentDigest:hex()},memberReservation=randomBytes(32),memberProposal={...proposal,registryDigest:providerRegistryDigest(institution,recordsSigner,'provisioning'),providerDigest:providerPolicyDigest(memberPolicy),privacyDigest:hex()};
+   const memberNow=nextMemberNow,memberPolicy={...policy,purpose,recipient:purpose+'@'+domain,consentDigest:hex()},memberReservation=randomBytes(32),memberProposal={...proposal,registryDigest:providerRegistryDigest(institution,recordsSigner,'provisioning'),providerDigest:providerPolicyDigest(memberPolicy),privacyDigest:hex()};
    const memberReceipts=Object.fromEntries(Object.entries(PURPOSES).map(([k,v])=>{const payload={purpose:v.purpose,claim:v.claim,proposalDigest:proposalDigest(memberProposal),recordDigest:memberProposal[v.digest],issuedAt:now,expiresAt:now+600000};return [k,{payload,signature:sign(null,evidenceBytes(payload),k==='registry'?records.privateKey:pair[k].privateKey).toString('base64url')}];}));
    const memberRelease={...providerRelease,proposalDigest:proposalDigest(memberProposal),registryKeyDigest:fp(records.publicKey),reservationKeyDigest:reservationDigest(memberReservation)};
    const memberBoundary=await openIdentityProviderBoundary({...env,GRS_CANONICAL_PILOT_MODE:'private-provider-candidate',GRS_PILOT_RUNTIME_CONFIRMATION:'PRIVATE_PROVIDER_CANDIDATE_V8'},{proposal:memberProposal,receipts:memberReceipts,keys:recordsKeys,approval:{payload:memberRelease,signature:sign(null,providerReleaseBytes(memberRelease),releaseKey.privateKey).toString('base64url')},policy:memberPolicy,reservationKey:memberReservation,connect:async()=>connection,clock:()=>memberNow});
@@ -173,6 +177,7 @@ test('private owner activation uses real disposable Mongo transactions and stric
      assert.equal((await request(activationServer,'/api/pilot/session',undefined,{cookie:cookies})).status,404);
      assert.equal((await request(activationServer,'/api/pilot/member-session/logout',{},{cookie:cookies})).status,403);
      memberSessionNow+=30000;
+     nextMemberNow=memberSessionNow+30000;
      assert.equal((await request(activationServer,'/api/pilot/member-session/revoke-all',{currentPassword:body.password,authenticatorCode:revokeCode},{cookie:cookies,'x-grs-csrf':csrf})).status,200);
      assert.equal((await request(activationServer,'/api/pilot/member-session/session',undefined,{cookie:cookies})).status,403);
     }finally{if(activationServer)await new Promise(resolve=>activationServer.close(resolve));activationServer=null;await memberRuntime.close();}
