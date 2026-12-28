@@ -88,3 +88,25 @@ onboarding and membership-bound application routes, independent school
 approval, recovery, privacy/retention, production backup/restore and release
 verification. Keep the existing synthetic preview and original fallback until
 the approved final runtime has passed deployment checks.
+
+### Private staff/student account candidate
+
+The same independently reviewed delivery framework now distinguishes owner
+mailbox, staff-account and student-account purposes. Real member account
+creation requires the exact live recipient and institution, a distinct
+platform-signed member-account release binding the provisioning and MFA keys,
+and a fresh signed approval from the institution's active provisioning signer.
+The existing synthetic account-provisioning service cannot accept this live
+delivery capability. The owner-only activation capability cannot use it.
+
+The separate `openPrivateMemberRuntime` factory serves `/member/setup` and
+bounded begin/verify/complete/revoke endpoints. It uses the existing atomic
+account provisioning store, purpose-bound OTP digest, strict trusted HTTPS
+ingress, host-only HTTP-only setup cookie and matching CSRF proof. It creates
+one verified credential and records the audit outcome; **it does not grant
+staff privileges or activate student enrollment**. A distinct institution
+membership/eligibility workflow must grant access to a separately verified
+account. No real member session, role, enrollment, external mail, or runtime
+deployment is automatically enabled. Browser asset verification uses
+intercepted requests, and the Mongo integration uses only the owned disposable
+replica and mocked delivery.
