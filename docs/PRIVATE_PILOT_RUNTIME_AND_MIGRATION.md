@@ -110,3 +110,21 @@ account. No real member session, role, enrollment, external mail, or runtime
 deployment is automatically enabled. Browser asset verification uses
 intercepted requests, and the Mongo integration uses only the owned disposable
 replica and mocked delivery.
+
+### Member sign-in boundary
+
+Verified accounts may sign in through a separate private member-session
+candidate only after a platform-signed release **and** a school provisioning
+signer's receipt bound to the exact release digest, institution, account ID
+and staff/student purpose. The browser uses distinct host-only session/CSRF
+cookies and the member-session API namespace. Password and TOTP replay
+protection, rate limits, session version revocation and tenant-bound context
+reuse the owner session mechanism without exposing owner authority.
+
+The account is explicitly pending until a valid persisted membership or
+enrollment exists. The member session does not create a relation or expose
+grievance endpoints. It rejects owner identity, mismatched role type,
+unapproved or revoked relation and foreign institution context. Actual
+institution staff invitation and student eligibility activation routes still
+need their own guarded owner/member workflow. No new deployments or external
+email are enabled by this source change.
