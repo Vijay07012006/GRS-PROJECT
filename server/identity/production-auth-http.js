@@ -2,6 +2,7 @@
 const express=require('express'),helmet=require('helmet'),{rateLimit}=require('express-rate-limit');
 const {timingSafeEqual}=require('node:crypto');
 const {exact}=require('./policy');
+const {GRIEVANCE_REQUEST_BYTES,grievanceRequestLimit}=require('../workflow/grievance-transport-limits.mjs');
 const COOKIE=Object.freeze({session:'__Host-grs_pilot_session',csrf:'__Host-grs_pilot_csrf',ceremony:'__Host-grs_pilot_ceremony',ceremonyCsrf:'__Host-grs_pilot_ceremony_csrf',account:'__Host-grs_pilot_account',accountCsrf:'__Host-grs_pilot_account_csrf'});
 const cookieToken=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)&&Buffer.from(v,'base64url').toString('base64url')===v;
 const denied=()=>Object.assign(new Error('REQUEST_REFUSED'),{code:'REQUEST_REFUSED'});
@@ -94,8 +95,8 @@ function createCanonicalPilotHttp(input={}){
   try{for(const name of Object.values(COOKIE))cookieValue(req.get('cookie'),name);}catch{return res.status(403).json({error:'REQUEST_REFUSED'});}
   next();
  });
- if(!edge){const standardBody=express.json({limit:'8kb',strict:true}),passkeyBody=express.json({limit:'64kb',strict:true});
- app.use((req,res,next)=>(req.path.startsWith('/api/pilot/passkeys/')?passkeyBody:standardBody)(req,res,next));}
+ if(!edge){const standardBody=express.json({limit:'8kb',strict:true}),passkeyBody=express.json({limit:'64kb',strict:true}),grievanceBody=express.json({limit:GRIEVANCE_REQUEST_BYTES,strict:true});
+ app.use((req,res,next)=>(grievanceRequestLimit(req.method,req.path)!==null?grievanceBody:req.path.startsWith('/api/pilot/passkeys/')?passkeyBody:standardBody)(req,res,next));}
  const limit=(max,windowMs)=>rateLimit({windowMs,limit:max,keyGenerator:()=>edge?'signed-edge-source':preview?'private-preview-source':'loopback-source',standardHeaders:'draft-8',legacyHeaders:false,passOnStoreError:false,message:{error:'THROTTLED'}});
  app.use('/api/pilot',limit(150,60000));app.use('/api/pilot/passkeys',limit(50,15*60000));app.use(['/api/pilot/owner/prepare','/api/pilot/owner/complete','/api/pilot/owner/mailbox/start','/api/pilot/owner/mailbox/verify','/api/pilot/login','/api/pilot/revoke-all'],limit(50,15*60000));
  const reject=(res,e)=>res.status(e?.code==='THROTTLED'?429:e?.code==='REQUEST_REFUSED'?403:401).json({error:e?.code==='THROTTLED'?'THROTTLED':e?.code==='REQUEST_REFUSED'?'REQUEST_REFUSED':'AUTH_UNAVAILABLE'});

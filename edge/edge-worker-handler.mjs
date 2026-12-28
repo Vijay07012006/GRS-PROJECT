@@ -3,6 +3,7 @@ import {APP_HEADER_FIELDS,EDGE_COOKIE_NAMES,canonicalRequestTarget,canonicalAppH
  trustedEdgePolicy,createEdgeSigner,freshNonce,fieldsFromRequest,edgeEnvelopeHeaders} from './edge-request-protocol.mjs';
 
 import {isGithubOAuthGate,consumeGithubOAuthAdmission} from './github-oauth-gate.mjs';
+import {GRIEVANCE_REQUEST_BYTES,grievanceResponseLimit} from '../server/workflow/grievance-transport-limits.mjs';
 const deny=()=>{throw Error('EDGE_WORKER_REFUSED');};
 const I='[a-f0-9]{24}', K='(?:student|staff)', p='/api/pilot', m=p+'/memberships';
 const rules=[];
@@ -34,8 +35,8 @@ const cases=p+'/grievances/'+I+'/'+K+'/cases';
 get(new RegExp('^'+cases+'(?:\\?limit=(?:[1-9]|[1-4][0-9]|50)(?:&before='+I+')?)?$'),csrf,'json');
 get(new RegExp('^'+cases+'/'+I+'$'),csrf,'json');
 get(new RegExp('^'+p+'/grievances/'+I+'/staff/cases/'+I+'/audit$'),csrf,'json');
-post(new RegExp('^'+p+'/grievances/'+I+'/student/cases$'),csrf);
-post(new RegExp('^'+cases+'/'+I+'/transition$'),csrf);
+post(new RegExp('^'+p+'/grievances/'+I+'/student/cases$'),csrf,[],'json',GRIEVANCE_REQUEST_BYTES);
+post(new RegExp('^'+cases+'/'+I+'/transition$'),csrf,[],'json',GRIEVANCE_REQUEST_BYTES);
 const assetPattern=/^\/preview-assets\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2|png|svg)$/;
 function assetType(path){return path.split('.').at(-1);}
 function validatedAssets(paths){
@@ -127,7 +128,7 @@ async function safeResponse(upstream,rule,target,signal){
  const d=upstream.headers.get('date');if(d!==null){if(!validDate(d))deny();headers.set('date',d);}
  const seen=new Set();for(const line of cookieLines(upstream.headers)){const name=validateSetCookie(line);if(seen.has(name))deny();seen.add(name);headers.append('set-cookie',line);}
  if(upstream.status===303){if(upstream.body)void upstream.body.cancel().catch(()=>{});return new Response(null,{status:303,headers});}
- const limit=rule.type==='json'||upstream.status>=400?262144:rule.type==='html'?20000:5000000;
+ const limit=upstream.status>=400?262144:rule.type==='json'?(grievanceResponseLimit(rule.method,target)??262144):rule.type==='html'?20000:5000000;
  const reader=upstream.body?.getReader(); const chunks=[];let size=0;
  if(reader){const abort=()=>{void reader.cancel().catch(()=>{});};signal.addEventListener('abort',abort,{once:true});try{for(;;){const {done,value}=await reader.read();if(done)break;if(!(value instanceof Uint8Array)||size+value.byteLength>limit){void reader.cancel().catch(()=>{});deny();}size+=value.byteLength;chunks.push(value);}}finally{signal.removeEventListener('abort',abort);reader.releaseLock();}}
  if(signal.aborted)deny();const bytes=new Uint8Array(size);let pos=0;for(const chunk of chunks){bytes.set(chunk,pos);pos+=chunk.byteLength;}

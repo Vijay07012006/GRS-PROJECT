@@ -5,5 +5,5 @@ test('combined Worker to raw loopback admission with explicitly simulated replay
  const records=new Set();
  const make=()=>async record=>{const k=record.keyId+record.nonceDigest;if(records.has(k))return false;records.add(k);return true;};
  const result=await exerciseCombinedEdge({primary:make(),secondary:make(),reopen:async()=>({reserve:make(),close:async()=>{}}),inspect:async()=>records.size});
- assert.deepEqual(result,{dispatches:3,originCalls:3,nonceRows:3,replayDeniedAfterReopen:true});
+ assert.deepEqual(result,{dispatches:4,originCalls:4,nonceRows:4,replayDeniedAfterReopen:true});
 });

@@ -1,5 +1,6 @@
 // Stage A only: pure signed-edge request primitives. No listener, Worker,
 // Access trust, route authorization, nonce store, provider, or hosted mount.
+import {grievanceRequestLimit} from '../server/workflow/grievance-transport-limits.mjs';
 const DOMAIN='grs:synthetic-edge-preview:req:v1';
 const ENCODER=new TextEncoder();
 export const MAX_REQUEST_AGE_MS=30_000;
@@ -127,7 +128,7 @@ function mediaPolicy(method,target,media,length){
  if(path==='/access'||path==='/operator'){
   if(!['application/x-www-form-urlencoded','application/x-www-form-urlencoded; charset=utf-8'].includes(media)||length<1||length>1024)refuse();return;
  }
- const max=path.startsWith('/api/pilot/passkeys/')?65536:path.startsWith('/api/preview/operator/')?4096:8192;
+ const max=grievanceRequestLimit(method,target)??(path.startsWith('/api/pilot/passkeys/')?65536:path.startsWith('/api/preview/operator/')?4096:8192);
  if(path==='/access/logout'&&media===''&&length===0)return;
  if(!['application/json','application/json; charset=utf-8'].includes(media)||length<1||length>max)refuse();
 }

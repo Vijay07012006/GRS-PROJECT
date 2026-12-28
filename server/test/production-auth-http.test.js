@@ -50,3 +50,21 @@ test('configured owner HTTP rejects raw mailbox receipt before any bootstrap and
   assert.equal(response.status,403);assert.equal(calls,0);
  }finally{await new Promise(r=>server.close(r));}
 });
+
+test('non-edge canonical HTTP accepts max multilingual grievance and transition while retaining exact caps',async()=>{
+ const http=require('node:http');let app;const calls=[];
+ const id=n=>n.toString(16).padStart(24,'0'),org=id(1),caseId=id(2),dept=id(3),date=new Date(0),bearer=randomBytes(32).toString('base64url'),csrf=randomBytes(32).toString('base64url');
+ const core=Object.fromEntries(['prepareOwner','bootstrapOwner','login','currentSession','ownerContext','logout','revokeAll'].map(k=>[k,async()=>{throw Error('unexpected');}]));
+ const base={id:caseId,title:'Fictional',description:'Fictional',category:'academic',state:'submitted',priority:'normal',revision:0,departmentId:dept,dueAt:date,slaState:'on_track',slaTargetHours:72,createdAt:date,updatedAt:date,events:[{kind:'submitted',actorRole:'Student',to:'submitted',revision:0,at:date}],feedback:null};
+ core.grievances={submit:async(_bearer,_csrf,_scope,body)=>{calls.push(body);return {...base,title:body.title,description:body.description};},transition:async(_bearer,_csrf,_scope,_id,body)=>{calls.push(body);return {id:caseId,state:'assigned',revision:body.expectedRevision+1};},list:async()=>{throw Error('unexpected');},read:async()=>{throw Error('unexpected');},audit:async()=>{throw Error('unexpected');}};
+ const server=http.createServer((req,res)=>app(req,res));await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const origin='http://127.0.0.1:'+server.address().port;app=createCanonicalPilotHttp({core,origin});
+ const submit='/api/pilot/grievances/'+org+'/student/cases',transition='/api/pilot/grievances/'+org+'/staff/cases/'+caseId+'/transition';
+ const send=(path,body)=>fetch(origin+path,{method:'POST',headers:{'Content-Type':'application/json','X-GRS-Pilot':'1','X-GRS-CSRF':csrf,Origin:origin,Cookie:COOKIE.session+'='+bearer+'; '+COOKIE.csrf+'='+csrf},body});
+ try{
+  for(const description of ['学'.repeat(5000),'\ud800'.repeat(5000)]){const body={title:'Fictional',description,category:'academic'};assert(Buffer.byteLength(JSON.stringify(body))>8192);const response=await send(submit,JSON.stringify(body));assert.equal(response.status,201);assert.equal((await response.json()).description,description);}
+  const body={action:'request_information',expectedRevision:0,input:{note:'\ud800'.repeat(2000)}};const response=await send(transition,JSON.stringify(body));assert.equal(response.status,200);assert.equal((await response.json()).revision,1);
+  assert.equal(calls.length,3);assert.equal((await send(submit,JSON.stringify({title:'Fictional',description:'学'.repeat(5001),category:'academic'}))).status,403);
+  assert.equal((await send(submit,JSON.stringify({title:'x'.repeat(32768),description:'x',category:'academic'}))).status,413);
+  assert.equal((await send('/api/pilot/login',JSON.stringify({x:'x'.repeat(8192)}))).status,413);assert.equal(calls.length,3);
+ }finally{await new Promise(r=>server.close(r));}
+});

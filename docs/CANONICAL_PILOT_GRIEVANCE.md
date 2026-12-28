@@ -12,6 +12,14 @@ The lifecycle reuses existing policy: student submits; triage or supervisor sets
 
 Internal factory `createPilotGrievances` accepts private auth, registry and transaction capabilities; returns `submit`, `read`, `list`, `transition`, `audit`. Each method takes bearer, CSRF and exact scope {institutionId, kind} plus the specific bounded request; list permits optional limit (1–50) and before cursor, returns a next cursor. All authority and datastore failures deny through the canonical auth core. No external email, evidence upload, public routing, deployment, real student data or cross-tenant migration is enabled. A future private HTTP adapter needs bounded request rate/body size, strict origin and CSRF checks, redacted errors and separate UI authorization tests before mounting. Custom institution SLA configuration, attachment handling, notices, reporting, privacy retention and production credential/backup governance remain outside this pilot slice.
 
+## Bounded grievance transport
+
+The guarded canonical HTTP adapter and signed edge transport share a route-specific 32 KiB request limit for grievance submission and transition only. This accommodates the maximum 160-unit title and 5,000-unit description (including UTF-8 or up to six JSON escape bytes per UTF-16 unit), as well as 2,000-unit transition notes. All authentication/session/origin/CSRF/role and field validation rules remain unchanged; other routes retain their existing request limits.
+
+Successful case-detail and transition responses can carry the complete, bounded 500-event timeline, with at most one 2,000-unit visible note per event. The Worker enforces a 7 MiB hard streaming cap for those two response routes only, sufficient even for worst-case JSON escaping plus bounded metadata; error, list, audit and other JSON responses retain 256 KiB. This fixes apparent failed saves caused by an otherwise-valid history exceeding the generic cap. History pagination can be a later performance improvement; no additional access scope is granted.
+
+Regression tests exercise maximum multilingual and escaped payloads, the full signed Worker-to-raw-origin path, the independent non-edge HTTP parser, maximum bounded history, oversized input and unchanged denial caps on unrelated routes.
+
 ## Verification
 
 `node --test server/test/production-grievances.test.js` uses a deterministic transactional fault-injection harness. `node --test server/integration/production-grievances-mongo.test.js` requires the existing fixed, disposable loopback replica fixture on port 27029; it creates an isolated marker-owned database, migrates v7, exercises real canonical sessions, synthetic receipt specimens, a two-service race, cross-school denial, rollback on an audit uniqueness failure, and membership/enrollment/school revocation. It does not access hosted infrastructure. Actual replica validation must pass before integration evidence is claimed.

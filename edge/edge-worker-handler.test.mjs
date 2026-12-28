@@ -87,3 +87,46 @@ test('preserve only exact edge cookie headers, expiry, independent access/operat
  }
  const h=await harness(()=>new Response('<script>bad</script>',{headers:{'content-type':'text/html'}}));assert.equal((await h.handler(api('/api/pilot/session'),ctx)).status,503);
 });
+
+test('scope-specific grievance limits carry maximum multilingual and escaped text with exact signatures',async()=>{
+ const {GRIEVANCE_REQUEST_BYTES}=await import('../server/workflow/grievance-transport-limits.mjs');
+ const org=rand(12),caseId=rand(12),student='/api/pilot/grievances/'+org+'/student/cases',staff='/api/pilot/grievances/'+org+'/staff/cases/'+caseId+'/transition',csrf={'x-grs-csrf':token()};
+ const {handler,calls}=await harness();
+ const bodies=[JSON.stringify({title:'शिक्षा'.repeat(20),description:'学'.repeat(5000),category:'academic'}),JSON.stringify({title:'\ud800'.repeat(160),description:'\ud800'.repeat(5000),category:'academic'}),JSON.stringify({action:'request_information',expectedRevision:12,input:{note:'\ud800'.repeat(2000)}})];
+ for(const [i,body] of bodies.entries()){
+  assert(Buffer.byteLength(body)>8192&&Buffer.byteLength(body)<=GRIEVANCE_REQUEST_BYTES);
+  const route=i===2?staff:student;
+  assert.equal((await handler(api(route,csrf,body),ctx)).status,200);
+  const {url,init}=calls.at(-1),headers=[...init.headers],target=url.slice(policy.backendOrigin.length);
+  const wire=await fieldsFromWireHeaders({policy,method:'POST',target,headers,cryptoImpl:crypto});
+  assert.equal(await verifyEdgeRequest({...wire,publicKeySpki,policy,request:{method:'POST',target,headers,body:new Uint8Array(init.body)},clock:()=>now,cryptoImpl:crypto}),true);
+  assert.equal(new TextDecoder().decode(init.body),body);
+ }
+ assert.equal(edgeRouteRule('POST',student).max,GRIEVANCE_REQUEST_BYTES);
+ for(const path of [student,staff])assert.equal((await handler(api(path,csrf,'x'.repeat(GRIEVANCE_REQUEST_BYTES+1)),ctx)).status,403);
+ assert.equal((await handler(api('/api/pilot/login',{},'x'.repeat(8193)),ctx)).status,403);
+ assert.equal(calls.length,3);
+});
+
+test('bounded worst-case grievance history survives read and transition; unrelated and error caps stay strict',async()=>{
+ const {GRIEVANCE_DETAIL_RESPONSE_BYTES}=await import('../server/workflow/grievance-transport-limits.mjs');
+ const {MAX_CASE_EVENTS}=await import('../server/workflow/policy.js');
+ const org=rand(12),id=rand(12),csrf={'x-grs-csrf':token()},cases='/api/pilot/grievances/'+org+'/staff/cases',detail=cases+'/'+id;
+ // Maximum six-byte JSON escapes per UTF-16 unit plus generous valid DTO
+ // metadata. The HTTP DTO only emits one role-visible note per event.
+ const note='\ud800'.repeat(2000),history=[
+  {kind:'submitted',actorRole:'Student',to:'submitted',revision:0,at:new Date(0)},
+  {kind:'triage',actorRole:'Triage',from:'submitted',to:'triaged',revision:1,at:new Date(0)},
+  {kind:'assign',actorRole:'Triage',from:'triaged',to:'assigned',revision:2,at:new Date(0)},
+  {kind:'start',actorRole:'Resolver',from:'assigned',to:'in_progress',revision:3,at:new Date(0)},
+  ...Array.from({length:MAX_CASE_EVENTS-4},(_,offset)=>{const revision=offset+4,request=offset%2===0;return {kind:request?'request_information':'provide_information',actorRole:request?'Resolver':'Student',from:request?'in_progress':'awaiting_student',to:request?'awaiting_student':'in_progress',revision,note,at:new Date(0)};})];
+ const body=JSON.stringify({id,title:'\ud800'.repeat(160),description:'\ud800'.repeat(5000),category:'academic',state:'in_progress',priority:'normal',revision:MAX_CASE_EVENTS-1,departmentId:rand(12),assigneeId:rand(12),dueAt:new Date(0),slaState:'on_track',slaTargetHours:720,createdAt:new Date(0),updatedAt:new Date(0),events:history,feedback:{rating:5,note,submittedAt:new Date(0)}});
+ assert(Buffer.byteLength(body)>262144&&Buffer.byteLength(body)<=GRIEVANCE_DETAIL_RESPONSE_BYTES);
+ const h=await harness(()=>new Response(body,{headers:{'content-type':'application/json'}}));
+ for(const request of [api(detail,csrf),api(detail+'/transition',csrf,'{}')]){
+  const result=await h.handler(request,ctx);assert.equal(result.status,200);assert.equal((await result.json()).events.length,MAX_CASE_EVENTS);
+ }
+ for(const path of [cases,detail+'/audit','/api/pilot/session'])assert.equal((await h.handler(api(path,path.endsWith('/session')?{}:csrf),ctx)).status,503);
+ const error=await harness(()=>new Response(body,{status:403,headers:{'content-type':'application/json'}}));assert.equal((await error.handler(api(detail,csrf),ctx)).status,503);
+ const oversized=await harness(()=>new Response('x'.repeat(GRIEVANCE_DETAIL_RESPONSE_BYTES+1),{headers:{'content-type':'application/json'}}));assert.equal((await oversized.handler(api(detail,csrf),ctx)).status,503);
+});

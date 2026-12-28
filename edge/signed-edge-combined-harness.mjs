@@ -21,6 +21,7 @@ export async function exerciseCombinedEdge({primary,secondary,reopen,inspect}){
  const policy=trustedEdgePolicy({keyIdHex:await edgePublicKeyId(publicKeySpki,crypto),externalOrigin,backendOrigin,opaqueSubjectAliasHex:hex(32),accessAudienceDigestHex:Buffer.from(await crypto.subtle.digest('SHA-256',text.encode(aud))).toString('hex')});
  const context={access:{aud,getIdentity:async()=>({email,user_uuid:stable})}};
  const expectedCookie='__Host-grs_edge_csrf='+csrf, issuedSession=token(),issuedCsrf=token();
+ const grievanceTarget='/api/pilot/grievances/'+hex(12)+'/student/cases',grievanceBody=JSON.stringify({title:'Synthetic grievance',description:'学'.repeat(5000),category:'academic'});
  let quotaCount=0,dispatches=0,originCalls=0,next=0,captured=null,replicaResults=null,repeat=false,reopened=null,server;
  const admissions=[];
  const base={policy,publicKeySpki,assetPaths:[asset],edgeRouteRule,assertEdgeRouteHeaders,reserveQuota:async()=>{quotaCount++;return true;}};
@@ -55,6 +56,7 @@ export async function exerciseCombinedEdge({primary,secondary,reopen,inspect}){
      '__Host-grs_edge_csrf='+issuedCsrf+'; Max-Age=300; Path=/; Secure; SameSite=Strict'
     ]);res.end('{"syntheticTransport":true}');return;
    }
+   if(request.target===grievanceTarget){res.statusCode=201;res.setHeader('Content-Type','application/json');res.end('{"syntheticTransport":true}');return;}
    res.statusCode=403;res.setHeader('Content-Type','application/json');res.end('{"error":"UNAVAILABLE"}');
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -113,6 +115,13 @@ export async function exerciseCombinedEdge({primary,secondary,reopen,inspect}){
   reopened=await reopen();admissions.push(makeAdapter(reopened.reserve));
   assert.equal((await send(captured.target,captured.method,captured.headers,captured.body)).status,403);
   assert.equal(dispatches,3);assert.equal(await inspect(),3);
+  // A 5000-character multilingual request must survive Worker signing,
+  // raw origin framing, body hash verification, syntax and nonce admission.
+  assert(Buffer.byteLength(grievanceBody)>8192);
+  const grievance=await handler(request(grievanceTarget,'POST',{'origin':externalOrigin,'sec-fetch-site':'same-origin','content-type':'application/json','x-grs-pilot':'1','x-grs-csrf':csrf,'cookie':expectedCookie},grievanceBody),context);
+  assert.equal(grievance.status,201);assert.deepEqual(await grievance.json(),{syntheticTransport:true});
+  assert.equal(observations.at(-1).body.toString('utf8'),grievanceBody);
+  assert.equal(dispatches,4);assert.equal(originCalls,4);assert.equal(await inspect(),4);
   return {dispatches,originCalls,nonceRows:await inspect(),replayDeniedAfterReopen:true};
  }finally{
   admissions.forEach(a=>a.dispose());

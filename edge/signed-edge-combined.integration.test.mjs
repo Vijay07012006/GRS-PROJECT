@@ -9,6 +9,6 @@ test('combined Worker to raw HTTP with actual owned CI Mongo and recreated indep
  try{
   const first=createDisposableNonceRepository(store);second=await reopenDisposableNonceRepository(store);
   const result=await exerciseCombinedEdge({primary:first.reserve,secondary:second.reserve,reopen:()=>reopenDisposableNonceRepository(store),inspect:async()=>(await inspectDisposableEdgeNonceStore(store)).rows});
-  assert.deepEqual(result,{dispatches:3,originCalls:3,nonceRows:3,replayDeniedAfterReopen:true});
+  assert.deepEqual(result,{dispatches:4,originCalls:4,nonceRows:4,replayDeniedAfterReopen:true});
  }finally{await second?.close();await closeDisposableEdgeNonceStore(store,{drop:true});}
 });
