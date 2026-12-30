@@ -70,7 +70,19 @@ async function publicChecks(){
   stage='public fictional subject input';await form.getByRole('textbox',{name:'Subject',exact:true}).fill('Fictional browser test');
   stage='public fictional details input';await form.getByRole('textbox',{name:/^Details/}).fill('Synthetic example');
   stage='public fictional case submit';await form.getByRole('button',{name:'Submit case',exact:true}).click();
-  stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));stage='public fictional reset';await page.getByRole('button',{name:'Reset fictional data'}).click();await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
+  stage='public fictional case appears';await waitVisible(page.locator('.grs-list').getByRole('button',{name:/Fictional browser test/}));
+  stage='public fictional reset search filter';
+  await page.getByRole('textbox',{name:'Search loaded cases'}).fill('Fictional browser test');
+  stage='public fictional reset status filter';await page.getByRole('combobox',{name:'Status',exact:true}).selectOption('submitted');
+  stage='public fictional reset draft setup';await page.getByRole('button',{name:'+ New grievance',exact:true}).click();
+  await page.getByRole('textbox',{name:'Subject',exact:true}).fill('Unsaved fictional draft');
+  stage='public fictional reset restore';await page.getByRole('button',{name:'Reset fictional data'}).click();
+  await page.getByRole('button',{name:/Fictional browser test/}).waitFor({state:'detached'});
+  assert.equal(await page.getByRole('textbox',{name:'Search loaded cases'}).inputValue(),'');
+  assert.equal(await page.getByRole('combobox',{name:'Status',exact:true}).inputValue(),'all');
+  assert.equal(await page.locator('.grs-create').count(),0);
+  assert.equal(await page.locator('.grs-list button').count(),3);
+  await assertResponsive(page);
   stage='public fictional navigation and network isolation';assert.equal(await page.getByRole('link',{name:/Open protected (?:pilot|workspace)|Sign in/i}).count(),0);assert.equal(await page.getByRole('button',{name:'Account & security'}).count(),0);
   assert.equal(apiRequests,0);assert.equal(externalRequests,0);assert.equal(errors,0);
  }finally{await context.close();}
